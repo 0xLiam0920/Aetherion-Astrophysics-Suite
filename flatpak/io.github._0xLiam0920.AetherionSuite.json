@@ -3,7 +3,7 @@
     "runtime": "org.kde.Platform",
     "runtime-version": "6.8",
     "sdk": "org.kde.Sdk//6.8",
-    "command": "blakhole-sim",
+    "command": "blackhole-sim",
 
     "finish-args": [
         "--share=ipc",
