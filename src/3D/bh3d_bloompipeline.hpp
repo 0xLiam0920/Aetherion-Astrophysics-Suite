@@ -2,6 +2,7 @@
 // ============================================================
 // bh3d_bloompipeline.hpp: Multi-level bloom with RAII
 // ============================================================
+// TODO: Documentation overhaul. 
 
 #include "platform.hpp"
 #include "framebuffer.hpp"
@@ -11,6 +12,13 @@
 
 #include <iostream>
 
+/*
+Purpose: Creates a multi-level bloom post-processing pipeline w/ RAII 
+Known bugs: N/A
+Known limitations: Mip level is fixed at 4 from testing, so changing resolution/display devices may affect performance harsher than normal. 
+    Known fix: N/A
+    NOTE FOR REVIEWERS/contributors: This style of function notation/documentation will be implemented repo wide soon. DEADLINE: November 13th, 2026.
+*/
 struct BloomPipeline {
     static constexpr int NUM_MIPS = 4;
 

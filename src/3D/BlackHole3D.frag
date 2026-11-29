@@ -22,17 +22,10 @@ uniform int   horizonlessObject;
 
 uniform float diskHalfThickness; // world units (half thickness)
 
-uniform float jetRadius;         // world units
-uniform float jetLength;         // world units (each direction)
 uniform vec3  jetColor;          // emissive color
 
 uniform int   showBlueshift;     // Toggle gravitational blueshift of background (U key)
 
-uniform int   showJets;          // Toggle jet emission (J key)     [ADDED 2026-04-24: was unconditional]
-uniform int   showBLR;           // Toggle Broad Line Region          [ADDED 2026-04-24: uniform existed on CPU, never declared here]
-uniform float blrInnerRadius;    // BLR inner edge (world units)     [ADDED 2026-04-24]
-uniform float blrOuterRadius;    // BLR outer edge (world units)     [ADDED 2026-04-24]
-uniform float blrThickness;      // BLR vertical half-thickness      [ADDED 2026-04-24]
 uniform float blrStrength;       // [0,1] cloud opacity scaler per black hole
 uniform int   maxStepsOverride;  // Runtime step limit [ADDED 2026-05-25: was previously dead]
 uniform int   showCorona;        // 1 = draw the X-ray corona haze over the inner disk
@@ -465,10 +458,25 @@ void traceBentRay(
     float lastDiskSide = (pos - bhPos).y;
     vec3  prevPos      = pos;
 
+    // Scientific mode: exact Schwarzschild geodesic (bh3d_physics.glsl, Verlet at
+    // QUALITY 0) in units of Rs. v starts as the unit camera ray and is never
+    // renormalised; h = |x cross v| is conserved along the whole path.
+    float rsG = max(bhRadius, 1e-6);
+    vec3  gx  = (pos - bhPos) / rsG;
+    vec3  gv  = dir;
+    vec3  ghv = cross(gx, gv);
+    float gh2 = dot(ghv, ghv);
+    vec3  ga  = geoAccel(gx, gh2);
+    float escapeR = geoEscapeRadius();
+    float dtG = 0.0;
+
     for (int i = 0; i < MAX_STEPS; ++i) {
         if (i >= nSteps) break;
         vec3 toBH = bhPos - pos;
         float r = length(toBH);
+
+        // Scientific: an outgoing ray past the scene radius has escaped.
+        if (scientificMode == 1 && r > escapeR && dot(-toBH, dir) > 0.0) break;
 
         // [FIXED 2026-05-25] Adaptive step size: shrink to ~35% of baseStep within 3 Rs of the
         // event horizon, ramping back to full baseStep by 20 Rs. This gives the integrator
@@ -476,6 +484,14 @@ void traceBentRay(
         // top-arc lensing) without paying the cost in the empty regions far from the hole.
         float stepLen = baseStep * mix(0.35, 1.0,
                                        smoothstep(3.0 * bhRadius, 20.0 * bhRadius, r));
+        if (scientificMode == 1) {
+            // Step proportional to r, capped so thin volumes are not skipped.
+            // stepLen is the world-space path length of this step (|v| grows
+            // near the hole, so dt is not distance); it weights the volumes below.
+            dtG = min(geoStep(r / rsG), volumeStepCap(pos - bhPos) / (rsG * max(length(gv), 1e-3)));
+            if (i == 0) dtG *= 0.5 + hash12(fragUV * resolution + 0.5);   // jitter hides banding
+            stepLen = dtG * length(gv) * rsG;
+        }
 
         // Exact EH absorption: check if this step segment intersects the event horizon sphere.
         // [FIXED 2026-04-24: replaced the old 'r < bhRadius + EPSILON' point-check, which missed
@@ -536,10 +552,23 @@ void traceBentRay(
         float diskSide = (pos - bhPos).y;
         if (sign(diskSide) != sign(lastDiskSide)) {
             // Approximate intersection point at the plane.
-            float t = lastDiskSide / max(lastDiskSide - diskSide, EPSILON);
+            // LIMITATION: Signs differ here, but the denominator here should never be zero. Clamping it to
+            // EPSILON broke below->above crossings (t snapped to 0, the previous sample).
+            float t = lastDiskSide / (lastDiskSide - diskSide);
             // [FIXED 2026-05-25] Use prevPos (true previous sample) instead of pos - dir*baseStep,
             // since stepLen is now adaptive and dir has been updated by the bend at this iteration.
             vec3 hitPos = mix(prevPos, pos, clamp(t, 0.0, 1.0));
+            if (scientificMode == 1) {
+                // Optically thick, infinitely thin disk: stop at the first in-disk crossing.
+                // main() shades it with diskEmissionPhysical(), so only the hit matters.
+                float rHit = length((hitPos - bhPos).xz);
+                if (rHit > diskInner() && rHit < diskOuterRadius) {
+                    outDisk = vec4(0.0, 0.0, 0.0, 1.0);
+                    outPos = hitPos;
+                    outDir = dir;
+                    return;
+                }
+            } else {
             vec4 d = sampleDiskRGBA(hitPos, bhPos);
             if (d.a > 0.001) {
                 outDisk = d;
@@ -547,15 +576,24 @@ void traceBentRay(
                 outDir = dir;
                 return;
             }
+            }
         }
         lastDiskSide = diskSide;
 
+        if (scientificMode == 1) {
+            // Exact geodesic step (Verlet: one acceleration evaluation per step).
+            geoAdvance(gx, gv, ga, gh2, dtG);
+            prevPos = pos;
+            pos = bhPos + gx * rsG;
+            dir = normalize(gv);   // direction only; gv itself is never renormalised
+        } else {
         vec3 pullDir = toBH / max(r, EPSILON);
         // Inverse-square-ish pull; softened for stability
         float strength = k / (r * r + bhRadius * bhRadius);
         dir = normalize(dir + pullDir * strength * stepLen);
         prevPos = pos;
         pos += dir * stepLen;
+        }
     }
 
     outPos = pos;
@@ -923,12 +961,15 @@ void main() {
             vec3 diskCol = (scientificMode == 1)
                 ? diskEmissionPhysical(length(rel.xz), gDiskLz, cameraPos)   // exact: replaces diskTex + Doppler
                 : applyDoppler(diskHit.rgb, rel, bentDir);
-            vec3 bg = sampleBackground(bentPos + bentDir * max(diskOuterRadius * 0.5, 40.0), blackHolePos);
+            vec3 skyAnchor = (scientificMode == 1) ? blackHolePos + bentDir * 1000.0   // direction only: no parallax
+                                                   : bentPos + bentDir * max(diskOuterRadius * 0.5, 40.0);
+            vec3 bg = sampleBackground(skyAnchor, blackHolePos);
             if (bgFreqShift > 1.01) bg = applyFrequencyShift(bg, bgFreqShift);
             color = mix(bg, diskCol, diskHit.a);
             sceneDist = length(bentPos - rayOrigin);
         } else {
-            color = sampleBackground(bentPos + bentDir * (sceneRadius * 0.5), blackHolePos);
+            color = sampleBackground((scientificMode == 1) ? blackHolePos + bentDir * 1000.0   // direction only: no parallax
+                                                           : bentPos + bentDir * (sceneRadius * 0.5), blackHolePos);
             if (bgFreqShift > 1.01) color = applyFrequencyShift(color, bgFreqShift);
             sceneDist = 1e9;
         }

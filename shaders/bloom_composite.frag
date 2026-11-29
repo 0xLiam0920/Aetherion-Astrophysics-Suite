@@ -1,3 +1,6 @@
+// NOTE: reference copy only. The app does NOT load this file at runtime; the live
+// composite pass is the embedded compositeShaderSrc in src/3D/bh3d_shadersrcs.hpp,
+// which has since diverged (Scientific mode: neutral display transform). Edit that one.
 // bloom_composite.frag - Combine scene with bloom layers + cinematic post-FX
 #version 330 core
 

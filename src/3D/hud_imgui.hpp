@@ -451,8 +451,8 @@ inline void drawStatusPanel(const bh3d::State& s) {
         ImGui::Separator();
 
         sectionHeader("Toggles");
-        onOffRow("Jets",        snap.jetsEnabled);
-        onOffRow("BLR",         snap.blrEnabled);
+        onOffRow(snap.scientificMode ? "Jets (phenomenological)" : "Jets", snap.jetsEnabled);
+        onOffRow(snap.scientificMode ? "BLR (phenomenological)" : "BLR",   snap.blrEnabled);
         onOffRow("Orb Bodies",  snap.orbBodyEnabled);
         onOffRow("Doppler",     snap.dopplerEnabled);
         onOffRow("Blueshift",   snap.blueshiftEnabled);
@@ -468,8 +468,8 @@ inline void drawStatusPanel(const bh3d::State& s) {
         ImGui::Separator();
 
         sectionHeader("Performance");
-        kvRow("Render", snap.cinematicMode ? "CINEMATIC" : "FAST",
-              snap.cinematicMode ? valueOn() : textPrim());
+        kvRow("Render", snap.scientificMode ? "SCIENTIFIC" : (snap.cinematicMode ? "CINEMATIC" : "FAST"),
+              (snap.scientificMode || snap.cinematicMode) ? valueOn() : textPrim());
         std::snprintf(buf, sizeof(buf), "%d", int(snap.fps + 0.5f));
         kvRow("FPS", buf, textPrim());
     }
@@ -1137,6 +1137,18 @@ inline void drawBodyInspector(bh3d::State& s) {
 // ────────────────────────────────────────────────────────────
 inline void drawAll(bh3d::State& s) {
     drawPhysOverlayLegend(s);
+    // Label every Scientific-mode frame so a screenshot can't be mistaken for the
+    // artistic render. Drawn even with the HUD hidden.
+    if (s.snap.scientificMode) {
+        auto* wm = ImGui::GetForegroundDrawList();
+        const char* txt = "SCIENTIFIC  |  Schwarzschild geodesics, Kerr disk redshift  |  jets/BLR phenomenological";
+        const ImVec2 ts = ImGui::CalcTextSize(txt);
+        const float cx = s.snap.windowW * 0.5f, by = float(s.snap.windowH) - ts.y - 10.0f;
+        wm->AddRectFilled(ImVec2(cx - ts.x * 0.5f - 8.0f, by - 3.0f),
+                          ImVec2(cx + ts.x * 0.5f + 8.0f, by + ts.y + 3.0f),
+                          IM_COL32(0, 0, 0, 150), 4.0f);
+        wm->AddText(ImVec2(cx - ts.x * 0.5f, by), IM_COL32(120, 200, 255, 230), txt);
+    }
     if (s.showHUD) {
         drawStatusPanel(s);
         drawPhysicalScalePanel(s);

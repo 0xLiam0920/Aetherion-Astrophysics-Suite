@@ -3,7 +3,7 @@
 # ============================================================
 # Downloads the three source archives used in the Flatpak manifest
 # and prints their sha256 checksums.  Also patches them directly
-# into io.github.0xLiam0920.AetherionSuite.json.
+# into io.github._0xLiam0920.AetherionSuite.json.
 #
 # Run this whenever you update a dependency URL or version:
 #
@@ -17,7 +17,7 @@ TMPDIR_WORK="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_WORK"' EXIT
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MANIFEST="$SCRIPT_DIR/io.github.0xLiam0920.AetherionSuite.json"
+MANIFEST="$SCRIPT_DIR/io.github._0xLiam0920.AetherionSuite.json"
 
 declare -A URLS=(
     ["glew"]="https://github.com/nigels-com/glew/releases/download/glew-2.2.0/glew-2.2.0.tgz" # do not change these please, the URLs must point to the exact same versions as in the manifest

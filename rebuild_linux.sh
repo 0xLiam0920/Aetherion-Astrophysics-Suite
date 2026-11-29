@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd ~/Aetherion-Astrophysics-Suite-git
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 git pull
 flatpak-builder --user --install --force-clean build-flatpak \
-    flatpak/io.github.0xLiam0920.AetherionSuite.json
-flatpak run io.github.0xLiam0920.AetherionSuite
+    flatpak/io.github._0xLiam0920.AetherionSuite.json
+flatpak run io.github._0xLiam0920.AetherionSuite
 
 
 # For lazy people who don't wanna type everything line by line (me fr)

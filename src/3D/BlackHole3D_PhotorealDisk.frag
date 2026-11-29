@@ -34,18 +34,11 @@ uniform int   horizonlessObject;
 
 uniform float diskHalfThickness;
 
-uniform float jetRadius;
-uniform float jetLength;
 uniform vec3  jetColor;
 
-uniform int showJets;          // Toggle jets on/off (J key)
-uniform int showBLR;           // Toggle Broad Line Region storm cloud torus (G key)
 uniform int showBlueshift;      // Toggle gravitational blueshift of background (U key)
 
 // BLR (Broad Line Region) parameters
-uniform float blrInnerRadius;  // Inner edge of torus (~100s of Rs, compressed)
-uniform float blrOuterRadius;  // Outer edge of torus
-uniform float blrThickness;    // Half-height of torus cross-section
 
 // Per-preset disk color parameters
 // diskPeakTemp (physical peak temperature [K]) lives in bh3d_physics.glsl.
@@ -1395,6 +1388,18 @@ void traceRay(
     // Small jitter to reduce banding
     float jitter = (hash12(fragUV * resolution + 0.5) - 0.5) * baseStep * 0.1;
     pos += dir * jitter;
+
+    // Scientific mode: exact Schwarzschild geodesic (bh3d_physics.glsl) in units
+    // of Rs. x is relative to the hole, v starts as the unit camera ray and is
+    // never renormalised; h = |x cross v| is conserved along the whole path.
+    float rsG = max(bhRadius, 1e-6);
+    vec3  gx  = (pos - bhPos) / rsG;
+    vec3  gv  = dir;
+    vec3  ghv = cross(gx, gv);
+    float gh2 = dot(ghv, ghv);
+    vec3  ga  = geoAccel(gx, gh2);
+    float escapeR = geoEscapeRadius();
+    float dtG = 0.0;
     
     for (int i = 0; i < MAX_STEPS; ++i) {
         // Runtime step limit (200 for fast, 300 for cinematic)
@@ -1402,9 +1407,12 @@ void traceRay(
         
         vec3 toBH = bhPos - pos;
         float rBH = length(toBH);
+
+        // Scientific: an outgoing ray past the scene radius has escaped.
+        if (scientificMode == 1 && rBH > escapeR && dot(-toBH, dir) > 0.0) break;
         
         // Check absorption
-        if (horizonlessObject == 0 && rBH < bhRadius * 1.01) {
+        if (horizonlessObject == 0 && rBH < bhRadius * (scientificMode == 1 ? 1.0 : 1.01)) {
             absorbed = true;
             outAbsorbPos = pos;
             break;
@@ -1416,6 +1424,16 @@ void traceRay(
         // Tighten step near photon sphere (1.5 Rs) for sharper photon ring
         if (abs(rBH - PHOTON_SPHERE) < 0.3)
             stepLen *= 0.5;
+
+        if (scientificMode == 1) {
+            // Step proportional to r, capped so thin volumes are not skipped.
+            // stepLen is the world-space path length this step will cover
+            // (|v| grows near the hole, so dt is not distance); it weights
+            // every volume integral below.
+            dtG = min(geoStep(rBH / rsG), volumeStepCap(pos - bhPos) / (rsG * max(length(gv), 1e-3)));
+            if (i == 0) dtG *= 0.5 + hash12(fragUV * resolution + 0.5);   // jitter hides banding
+            stepLen = dtG * length(gv) * rsG;
+        }
         
         // Check if we've reached the orbiting body depth.
         // The body has already been pre-shaded from the straight-ray hit;
@@ -1510,6 +1528,14 @@ void traceRay(
         // ================================================================
         
         // Compute acceleration at current position
+        vec3 newPos;
+        vec3 newDir;
+        if (scientificMode == 1) {
+            // Exact geodesic step (RK4 at high quality, Verlet at low).
+            geoAdvance(gx, gv, ga, gh2, dtG);
+            newPos = bhPos + gx * rsG;
+            newDir = normalize(gv);   // direction only; gv itself is never renormalised
+        } else {
         vec3 pullDir = toBH / rBH; // Direction toward BH
         float strength = k / (rBH * rBH + bhRadius * bhRadius * 0.25);
         
@@ -1529,7 +1555,7 @@ void traceRay(
         //   v_{1/2} = v_n + a_n × dt/2
         //   x_{n+1} = x_n + v_{1/2} × dt
         vec3 halfDir = normalize(dir + accel * (stepLen * 0.5));
-        vec3 newPos = pos + halfDir * stepLen;
+        newPos = pos + halfDir * stepLen;
         
         // Recompute acceleration at new position
         vec3 toBH2 = bhPos - newPos;
@@ -1544,7 +1570,8 @@ void traceRay(
         
         // Velocity Verlet step 2: second half-kick
         //   v_{n+1} = v_{1/2} + a_{n+1} × dt/2
-        vec3 newDir = normalize(halfDir + accel2 * (stepLen * 0.5));
+        newDir = normalize(halfDir + accel2 * (stepLen * 0.5));
+        }   // end legacy (non-scientific) propagation
         
         // === DISK PLANE CROSSING TEST ===
         // Accumulate ALL crossings, secondary/tertiary images
@@ -1557,12 +1584,16 @@ void traceRay(
             vec3 rel = hitPos - bhPos;
             float r = length(rel.xz);
             
-            if (r > diskInner() * 0.95 && r < diskOuterRadius * 1.05) {
+            // Scientific: the disk is an infinitely thin, exact-radius annulus.
+            bool inDisk = (scientificMode == 1)
+                ? (r > diskInner() && r < diskOuterRadius)
+                : (r > diskInner() * 0.95 && r < diskOuterRadius * 1.05);
+            if (inDisk) {
                 vec3 emission = diskEmission(r, diskInner(), diskOuterRadius, hitPos, newDir, bhPos);
                 
                 float tRad = clamp((r - diskInner()) / (diskOuterRadius - diskInner()), 0.0, 1.0);
                 float tau = mix(10.0, 3.0, tRad);
-                float alpha = 1.0 - exp(-tau);
+                float alpha = (scientificMode == 1) ? 1.0 : 1.0 - exp(-tau);
                 
                 // === PHOTON RING ===
                 // Rays grazing the photon sphere (1.5 Rs) orbit the BH
@@ -1587,13 +1618,17 @@ void traceRay(
                 if (scientificMode == 1) naturalRingBoost = 1.0;
                 
                 // Apply disk self-shadowing attenuation
-                float selfShadow = exp(-diskShadowTau);
+                float selfShadow = (scientificMode == 1) ? 1.0 : exp(-diskShadowTau);
                 vec3 crossEmission = emission * selfShadow * naturalRingBoost;
                 
                 // Composite this crossing over previous ones (front-to-back)
                 accumulatedColor += crossEmission * (1.0 - accumulatedAlpha);
                 accumulatedAlpha += alpha * (1.0 - accumulatedAlpha);
                 diskHit = true;
+                // Scientific: an optically thick disk stops the ray at its first
+                // in-disk crossing. Secondary / photon-ring images still appear
+                // because those rays first cross the plane outside rIn..rOut.
+                if (scientificMode == 1) break;
             }
         }
         

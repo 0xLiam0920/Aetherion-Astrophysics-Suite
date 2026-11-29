@@ -1,6 +1,6 @@
 #pragma once
-// ─────────────────────────────────────────────────────────────────────────────
-// kerr.hpp — equatorial Kerr null geodesic integrator (batch 2 #4).
+// Author: 0xLiam0920 (Liam/ primary maintainer)
+// Purpose: the main file for our equatorial Kerr null geodesic integrator 
 //
 // Restricted to the equatorial plane (θ = π/2), so the Carter constant Q = 0
 // and only the (E, L_z) conserved pair remains. We integrate in Boyer-Lindquist
@@ -20,9 +20,9 @@
 //   (dr/dλ)² = E² + (2M/r)(a·E − L)² / r² + (a²·E² − L²) / r²
 //            = R(r) / r⁴                          (Carter form, with Q=0)
 //
-// We integrate r with a sign flag for dr/dλ that flips at turning points
-// (R(r) = 0), which is the standard trick for getting orbits through pericenter
-// without dropping accuracy. φ and t advance monotonically.
+// Here, a lot of the logic in this file is integrated around r with a sign flag for dr/dλ that flips at turning points
+// (R(r) = 0), which is a standard strategy for getting orbits through a pericenter
+// without dropping accuracy. φ and t still grow/advance as needed.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "schwarzschild.hpp"

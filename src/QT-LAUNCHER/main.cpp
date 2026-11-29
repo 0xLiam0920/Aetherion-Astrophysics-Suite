@@ -4,7 +4,7 @@
 #include <QByteArray>
 #include <QLibraryInfo>
 #include "mainwindow.h"
-#include "updater.h"   // for AETHERION_VERSION compile definition
+// #include "updater.h"   // for AETHERION_VERSION compile definition, commented out since we will use this in future
 
 /*---------- Main function ----------*/
 int main(int argc, char *argv[]) // these vars are imported from the OS, I think.

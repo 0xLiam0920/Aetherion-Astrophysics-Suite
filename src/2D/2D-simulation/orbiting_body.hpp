@@ -5,11 +5,11 @@
 #include "research_data.hpp"
 #include <cmath>
 #include <algorithm>
-#include <vector>
 #include <deque>
 #include <utility>
 #include <string>
 
+// UAP plan:    
 // Measured physical quantities attached to a body.
 struct Measurement {
     double timeDilation     = 1.0;   // dt/dτ = E/f(r)

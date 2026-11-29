@@ -6,6 +6,8 @@ name: physics-tests
 # for the accretion-disk colour physics), so it builds without Qt, SFML,
 # OpenGL, or any GUI dependency at all. That's what keeps this job fast and
 # reliable, since there's nothing heavy for it to install or link against.
+# The shader tests also read src/3D/*.frag and bh3d_physics.glsl as plain text, so the
+# job must run from the repository root (the default checkout directory).
 
 on:
   push:

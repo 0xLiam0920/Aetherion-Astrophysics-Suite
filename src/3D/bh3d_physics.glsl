@@ -23,6 +23,15 @@ uniform float diskOuterRadius;     // Disk outer edge (world units)
 uniform int   showDoppler;         // Toggle Doppler beaming/shift (V key)
 uniform float uTime;               // Elapsed time for animation
 
+// ---- Volume uniforms (read by the geodesic step cap) -----------------------
+uniform int   showJets;            // Toggle jets (J key)
+uniform float jetRadius;           // Jet base radius (world units)
+uniform float jetLength;           // Jet half-length (world units, each direction)
+uniform int   showBLR;             // Toggle Broad Line Region (G key)
+uniform float blrInnerRadius;      // BLR inner edge (world units)
+uniform float blrOuterRadius;      // BLR outer edge (world units)
+uniform float blrThickness;        // BLR vertical half-thickness
+
 // ---- Disk physics uniforms (Steps 2, 3, 5) --------------------------------
 uniform float diskPeakTemp;        // Physical peak disk temperature [K]
 uniform int   scientificMode;      // 1 = exact physics, no artistic layers; 0 = cinematic
@@ -129,4 +138,99 @@ vec3 diskEmissionPhysical(float r, float Lz, vec3 camPos) {
     if (T < 300.0) return vec3(0.0);                 // ISCO edge / below LUT range
     float g = diskRedshift(r, Lz) * observerShift(camPos);
     return blackbodyRadiance(g * T) * sciExposure;
+}
+
+// ============================================================================
+// Exact geodesic integrator (Step 1)
+// ============================================================================
+// For Schwarzschild a photon's path in Cartesian-looking coordinates obeys
+//     d2x/dlambda2 = -1.5 * h^2 * x / r^5,    h = |x cross v| (conserved)
+// with x relative to the hole in units of Rs (GM = 0.5). It gives the correct
+// shadow (b = 2.598 Rs), photon sphere (1.5 Rs) and higher-order images with
+// no tuning. Used only in Scientific mode; the cinematic path keeps its
+// legacy ray bending.
+vec3 geoAccel(vec3 x, float h2) {
+    float r2 = dot(x, x);
+    return -1.5 * h2 * x / (r2 * r2 * sqrt(r2));
+}
+
+// Step length proportional to r: fine near the photon sphere, coarse far out.
+// Low quality (QUALITY 0) takes fewer, larger steps with a cheaper integrator,
+// but still runs the same physics.
+float geoStep(float r) {
+#if QUALITY == 0
+    const float FINE = 0.05, COARSE = 0.14;
+#else
+    const float FINE = 0.025, COARSE = 0.08;
+#endif
+    return mix(FINE, COARSE, smoothstep(1.5, 6.0, r)) * r;
+}
+
+#if QUALITY == 0
+// Velocity Verlet: one acceleration evaluation per step (a is carried).
+void geoAdvance(inout vec3 x, inout vec3 v, inout vec3 a, float h2, float dt) {
+    v += 0.5 * dt * a;
+    x += dt * v;
+    a  = geoAccel(x, h2);
+    v += 0.5 * dt * a;
+}
+#else
+// RK4: four evaluations per step, much more accurate for rays that wrap the hole.
+void geoAdvance(inout vec3 x, inout vec3 v, inout vec3 a, float h2, float dt) {
+    vec3 k1x = v,               k1v = a;
+    vec3 k2x = v + 0.5*dt*k1v,  k2v = geoAccel(x + 0.5*dt*k1x, h2);
+    vec3 k3x = v + 0.5*dt*k2v,  k3v = geoAccel(x + 0.5*dt*k2x, h2);
+    vec3 k4x = v + dt*k3v,      k4v = geoAccel(x + dt*k3x, h2);
+    x += dt/6.0 * (k1x + 2.0*k2x + 2.0*k3x + k4x);
+    v += dt/6.0 * (k1v + 2.0*k2v + 2.0*k3v + k4v);
+    a  = geoAccel(x, h2);
+}
+#endif
+
+// FIX for previous jet rendering issue (29-11-2026: ensure jetExtent accounts for KH wobble and cone widening correctly)
+float jetExtent(float ay) {
+#if QUALITY == 0
+    return jetRadius * 2.4;   // simple jet: core cut off at 2R, plus up to 0.4R of KH wobble
+#else
+    // photoreal traceRay samples out to 1.3x the cone, and the cone is 9x the base at the tip
+    float t = clamp(ay / max(jetLength, 1e-3), 0.0, 1.0);
+    return jetRadius * 1.3 * (1.0 + 3.0 * pow(t, 0.6) + 5.0 * t);
+#endif
+}
+
+// Largest step (world units) that cannot skip a thin volume. `rel` is the
+// position relative to the hole in world units. Every distance below is a
+// lower bound on the real distance to where that shader draws the volume, so
+// a step this long wouldnt jump over it
+float volumeStepCap(vec3 rel) {
+    float cap = 1e9;
+    if (showJets != 0) {
+        float ay   = abs(rel.y);
+        float rxz  = length(rel.xz);
+        float ayIn = min(ay, jetLength);
+        // The cone widens with height, and a step can also climb, so check the
+        // width at the highest point a step of length d0 could reach.
+        float d0 = max(rxz - jetExtent(ayIn), 0.0);
+        float d  = max(ay - jetLength, rxz - jetExtent(min(ayIn + d0, jetLength)));
+        cap = min(cap, max(d, jetRadius * 0.5));
+    }
+    if (showBLR != 0) {
+#if QUALITY == 0
+        // simple BLR: spherical shell between the radii, prioritizes |y| < thickness
+        float r = length(rel);
+        float d = max(max(blrInnerRadius - r, r - blrOuterRadius), abs(rel.y) - blrThickness);
+#else
+        // photoreal BLR: 1.7 minor radii either side of the ring, |y| < 1.5 thickness
+        float major = 0.5 * (blrInnerRadius + blrOuterRadius);
+        float minor = max(0.5 * (blrOuterRadius - blrInnerRadius), 1e-3);
+        float d = max(abs(length(rel.xz) - major) - minor * 1.7, abs(rel.y) - blrThickness * 1.5);
+#endif
+        cap = min(cap, max(d, blrThickness * 0.25));
+    }
+    return cap;
+}
+
+// Radius beyond which an outgoing ray is considered escaped (world units).
+float geoEscapeRadius() {
+    return max(max(diskOuterRadius, jetLength) * 1.5, 60.0 * blackHoleRadius);
 }

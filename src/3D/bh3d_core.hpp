@@ -22,6 +22,7 @@
 #include <SFML/Window/Keyboard.hpp>
 #include <SFML/Window/Mouse.hpp>
 #include <SFML/System/Clock.hpp>
+#include <SFML/System/Time.hpp>
 #include <SFML/Graphics/Font.hpp>
 #include <SFML/Graphics/Image.hpp>
 #include <glm/glm.hpp>
@@ -1690,8 +1691,8 @@ inline void tickPhysics(State& s, float dt) {
     else                   s.mergerMenu.t = std::max(0.0f, s.mergerMenu.t - dt * mSpeed);
 }
 
-inline void tickFPS(State& s) { // exponential moving average so the readout doesn't jump around every frame
-    float dt = s.fpsClock.restart().asSeconds();
+    inline void tickFPS(State& s) { // exponential moving average so the readout doesn't jump around every frame
+        float dt = s.fpsClock.restart().asSeconds();
     if (dt == 0.f) return; // Prevent div by zero
 
     float instantFPS = 1.0f / dt;
@@ -1729,7 +1730,7 @@ inline void buildSnapshot(State& s, int w, int h, float dt) {
     snap.bhRadius          = s.config.blackHole.radius;
     snap.bhPosition        = s.config.blackHole.position;
     snap.bhSpin            = s.config.blackHole.spinParameter;
-    snap.secBHActive       = false;  // set true only when a BH secondary inspirals
+    snap.secBHActive       = false;  // set true only when a BH secondary inspiral
     snap.diskInnerRadius   = s.config.disk.innerRadius;
     snap.diskOuterRadius   = s.config.disk.outerRadius;
     snap.diskHalfThickness = s.config.disk.halfThickness;
@@ -1964,6 +1965,13 @@ inline void buildSnapshot(State& s, int w, int h, float dt) {
     snap.horizonlessObject    = s.config.blackHole.horizonless;
     snap.bhStarCoreColor      = s.config.bhStar.coreColor;
     snap.maxSteps          = std::clamp(s.adaptiveMaxSteps, (s.cinematicMode ? 300 : 200) / 2, s.cinematicMode ? 300 : 200);
+    // Scientific mode's geodesic march needs the full budget: cutting steps stops
+    // rays mid-flight and shows the wrong sky (near-critical rays take ~285 of 300
+    // RK4 steps, a few Verlet rays exceed 128). Rays that escape or are absorbed
+    // exit early, so the larger cap costs nothing for them.
+    // NOTE: rays right at the photon ring wind round more the closer they get to
+    // b_crit, so a few still run out. testScientificVolumeCaps keeps that within a pixel.
+    if (s.scientificMode) snap.maxSteps = s.cinematicMode ? 300 : 200;
     snap.profileName       = s.profilesArr[s.profileIdx].name;
     snap.massSolar         = s.profilesArr[s.profileIdx].massSolar;
     snap.trueScaleMode     = s.trueScaleMode;

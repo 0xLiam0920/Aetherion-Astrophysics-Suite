@@ -1,5 +1,5 @@
 
-/* ---------- TO DO: please for the love of god implement a header file for this stuff. It saves lives ---------- */
+
 #include "mainwindow.h"
 #include "simulation_2d_widget.h"
 #include "simulation_3d_widget.h"
@@ -56,7 +56,6 @@
 #include <QValueAxis>
 #include <QLogValueAxis>
 #include <QtEndian>
-// Preset table (header-only, only needs <cmath>) — used to resolve preset names to indices.
 #include "2D-utils/presets_2d.hpp"
 
 #ifndef M_PI

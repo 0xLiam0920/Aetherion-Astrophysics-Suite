@@ -45,5 +45,5 @@ State rkf45_step(const State& state, double h, DerivFunc f, double* errOut) {
     auto diff = y5 + y4 * (-1.0);
     *errOut = std::max({std::abs(diff.r), std::abs(diff.phi), std::abs(diff.vr)});
 
-    return y5;  // return the higher-order result
-}
+    return y5;  // return the higher-order result since 4th order is usually used for error estimation
+}   

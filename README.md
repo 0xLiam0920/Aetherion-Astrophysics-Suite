@@ -53,6 +53,14 @@ The goal is reproducible results without having to handle inputs and test output
   - 2D and 3D rendering of orbits and photon paths
   - Multi-tab analysis interface
   - Clean UI for rapid inspection
+  - **Scientific mode** (3D, HUD toggle, off by default): exact Schwarzschild photon geodesics
+    (shadow edge at b = 3√3/2 Rs), exact Kerr disk redshift, Novikov–Thorne temperature and
+    absolute blackbody radiance, rendered with a neutral display transform. The cinematic
+    look is unchanged when it is off. Jets and the BLR stay phenomenological (labelled as
+    such). Approximations: the geodesic is Schwarzschild (spin enters through the ISCO,
+    disk angular velocity and redshift, not frame dragging), and a camera closer than
+    about 5 Rs shows a small aberration error because the camera ray is not the locally
+    measured direction there.
 
 - **Object Library**
   - Reusable custom bodies (i.e, pulsar)
@@ -115,12 +123,24 @@ sudo dnf install cmake gcc-c++ \
 
 ### Linux (Flatpak, recommended for end users)
 
+With your distribution's package manager, you must install Flatpak and `flatpak-builder`.
+Run the following commands (ideally without `sudo`):
+
 ```bash
-flatpak install flathub org.kde.Platform//6.8 org.kde.Sdk//6.8
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.kde.Platform//6.8 org.kde.Sdk//6.8
 flatpak-builder --user --install --force-clean build-flatpak \
-    flatpak/io.github.0xLiam0920.AetherionSuite.json
-flatpak run io.github.0xLiam0920.AetherionSuite
+    flatpak/io.github._0xLiam0920.AetherionSuite.json
+flatpak run io.github._0xLiam0920.AetherionSuite
 ```
+
+For a simpler/automated setup, refer to `./rebuild_linux.sh` to pull updates, build, install, and
+launch. The script fetches the repository directory from its own custom location,
+so it also be used by scripts from another working directory.
+
+PATCH 29-11-2026: The `_` before the author tag `0xLiam0920` is required: Flatpak application ID segments are unable to
+start with a digit; something I did not experience until a contributor pointed it out. The manifest ID, desktop entry, icon, and AppStream metadata
+must all use the same ID; it is recommended to only change the author tag consistently across all relevant files. Changing only the manifest filename or run command can risk breaking the package.
 
 ### Windows (MSVC + vcpkg)
 
@@ -193,6 +213,7 @@ ctest --output-on-failure -R physics-regression
 - None of the packages are certified/signed for their relevant platforms; your AV may flag them as potentially dangerous. Just whitelist the app (or binaries if building from source) as needed
 - Various scenarios and objects are still in progress; 2d subprogram logic is largely complete, but the 3d ones are about 40% through as of `v0.2.1`
 - Windows: MSVC + vcpkg via `rebuild_windows.ps1` is the supported path (see *Installation → Windows*). Packaging an `.exe` installer is handled by `make_exe.sh`.
+- Scientific mode (3D) is in progress: the secondary black hole's disk and lensing (still a billboard), the shared simulation clock for disk rotation, and OJ 287 impact flares are not yet implemented. It also pins the ray-step budget (no adaptive step reduction); rays within about a pixel of the photon ring can still run out of steps and show the wrong sky there.
 - If you build from source, the background file (`background.png`) may not be copied to the build directory. If you see a white background, either the copy is corrupted or missing, so just copy it over. Will be fixed as live backgrounds based on star data are added ("BETA 3").
 ---
 

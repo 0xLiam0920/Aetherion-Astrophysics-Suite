@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -6,6 +8,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "src/2D/2D-physics/geodesic.hpp"
 #include "src/2D/2D-physics/schwarzschild.hpp"
@@ -532,7 +535,6 @@ bool testDiskColourGradient() {
 // ===========================================================================
 struct GVec3 { double x, y, z; };
 inline GVec3 operator+(GVec3 a, GVec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline GVec3 operator-(GVec3 a, GVec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline GVec3 operator*(GVec3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
 inline double gdot(GVec3 a, GVec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline GVec3 gcross(GVec3 a, GVec3 b) {
@@ -942,7 +944,7 @@ bool testNTSetupMatchesReference() {
         for (double r = s.isco * 1.0001; r <= 40.0; r += 0.05) {
             const double t = ntProfileFromSetup(r, s);
             const double ref = novikovThorneTemperature(r, a);
-            // Same math, but the reference clamps to [0,1] and normalises with its own scan.
+            // Same math, but the reference clamps to [0,1] and normalizes with its own scan.
             if (std::abs(std::min(t, 1.0) - ref) > 1e-9) {
                 std::cerr << "[FAIL] ntSetup profile mismatch at a=" << a << " r=" << r
                           << ": setup " << t << " vs reference " << ref << "\n";
@@ -1064,6 +1066,273 @@ bool testScientificDiskEmission() {
     return true;
 }
 
+// ===========================================================================
+// Step 1: the shader's own geodesic step schedule (Scientific mode)
+// ===========================================================================
+namespace {
+// Mirrors geoStep() in bh3d_physics.glsl: FINE/COARSE depend on QUALITY.
+double shaderGeoStep(double r, int quality) {
+    const double FINE = quality ? 0.025 : 0.05, COARSE = quality ? 0.08 : 0.14;
+    return (FINE + (COARSE - FINE) * gsmoothstep(1.5, 6.0, r)) * r;
+}
+
+// Camera at (0,0,camR) looking down -Z; the ray's impact parameter is b. Mirrors
+// the shader loop: RK4 at quality 1, Verlet at quality 0, escape past escR.
+// Returns 0 = escaped, 1 = absorbed, 2 = ran out of steps. *used = steps taken.
+int traceShaderSchedule(double b, double camR, double escR, int quality, int maxSteps, int* used) {
+    GVec3 x{b, 0.0, camR}, v{0.0, 0.0, -1.0};
+    const GVec3 h = gcross(x, v);
+    const double h2 = gdot(h, h);
+    GVec3 a = geoAccel(x, h2);
+    for (int i = 0; i < maxSteps; ++i) {
+        *used = i;
+        const double r = glength(x);
+        if (r < 1.0) return 1;
+        if (r > escR && gdot(x, v) > 0.0) return 0;
+        const double dt = shaderGeoStep(r, quality);
+        if (quality) { geoAdvanceRK4(x, v, h2, dt); a = geoAccel(x, h2); }
+        else         geoAdvanceVerlet(x, v, a, h2, dt);
+    }
+    return 2;
+}
+}  // namespace
+
+bool testShaderGeodesicSchedule() {
+    const double bCrit = 3.0 * std::sqrt(3.0) / 2.0;
+    const double camR = 27.0, escR = 72.0;   // OJ 287 camera; escape = 1.5 * jetLength
+
+    // (a) Accuracy of the schedule the shader actually uses (not the 0.01*r reference).
+    for (int q : {1, 0}) {
+        double lo = 2.0, hi = 3.5;
+        for (int i = 0; i < 40; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            int used = 0;
+            (traceShaderSchedule(mid, camR, escR, q, 100000, &used) == 1 ? lo : hi) = mid;
+        }
+        const double b = 0.5 * (lo + hi);
+        const double tol = (q ? 0.005 : 0.01) * bCrit;
+        if (std::abs(b - bCrit) > tol) {
+            std::cerr << "[FAIL] shader schedule (QUALITY " << q << "): shadow edge " << b
+                      << " vs analytic " << bCrit << " (tol " << tol << ")\n";
+            return false;
+        }
+    }
+
+    // (b) Budget: every ray must escape or be absorbed within the step cap the
+    // CPU sends in Scientific mode (300 photoreal, 200 simple), otherwise it
+    // stops mid-flight and shows the wrong sky.
+    for (int q : {1, 0}) {
+        const int budget = q ? 300 : 200;
+        int worst = 0;
+        for (double b = 2.6; b < 12.0; b += 0.01) {
+            int used = 0;
+            const int out = traceShaderSchedule(b, camR, escR, q, budget, &used);
+            worst = std::max(worst, used);
+            if (out == 2) {
+                std::cerr << "[FAIL] shader schedule (QUALITY " << q << "): ray b=" << b
+                          << " ran out of its " << budget << "-step budget\n";
+                return false;
+            }
+        }
+        std::cout << "[PASS] shader schedule QUALITY " << q << ": shadow edge within tolerance, "
+                  << "worst ray used " << worst << "/" << budget << " steps\n";
+    }
+
+    // (c) The GLSL must still carry the constants this test models.
+    const std::string glsl = readTextFile(std::string(AETHERION_SHADER_DIR) + "/bh3d_physics.glsl");
+    if (glsl.find("FINE = 0.025, COARSE = 0.08") == std::string::npos ||
+        glsl.find("FINE = 0.05, COARSE = 0.14") == std::string::npos ||
+        glsl.find("-1.5 * h2 * x") == std::string::npos ||
+        glsl.find("smoothstep(1.5, 6.0, r)") == std::string::npos) {
+        std::cerr << "[FAIL] shader schedule: bh3d_physics.glsl no longer matches the modelled "
+                     "geoStep / geoAccel constants\n";
+        return false;
+    }
+    return true;
+}
+
+// ===========================================================================
+// Step 1c: volume step caps (jets + BLR) in Scientific mode
+// ===========================================================================
+// Uses OJ 287 (big jet + BLR, both on by default), hardcoded here like the camera
+// above so the lightweight CI compile, which has no catalog, still runs it.
+// TODO eventually: When we begin UAP integration, all "scientific"/fast mode logic will be moved to their own files/proper pipeline. 
+// FOR MAINTAINERS: It's best not to mix both pipelines; this is something I will fix in a few areas before UAP begins.
+namespace {
+struct VolumeScene {
+    double jetRadius = 0.45, jetLength = 48.0;
+    double blrIn = 17.0, blrOut = 36.0, blrThick = 7.0;
+};
+
+// Mirrors jetExtent() in bh3d_physics.glsl.
+double jet_extent(const VolumeScene& sc, double ay, int quality) {
+    if (!quality) return sc.jetRadius * 2.4;
+    const double t = std::clamp(ay / sc.jetLength, 0.0, 1.0);
+    return sc.jetRadius * 1.3 * (1.0 + 3.0 * std::pow(t, 0.6) + 5.0 * t);
+}
+
+// Distance terms of volumeStepCap() before the inside floors are applied.
+double jetDist(const VolumeScene& sc, GVec3 p, int quality) {
+    const double ay = std::abs(p.y), rxz = std::hypot(p.x, p.z);
+    const double ayIn = std::min(ay, sc.jetLength);
+    const double d0 = std::max(rxz - jet_extent(sc, ayIn, quality), 0.0);
+    return std::max(ay - sc.jetLength, rxz - jet_extent(sc, std::min(ayIn + d0, sc.jetLength), quality));
+}
+double blrDist(const VolumeScene& sc, GVec3 p, int quality) {
+    if (!quality) {
+        const double r = glength(p);
+        return std::max({sc.blrIn - r, r - sc.blrOut, std::abs(p.y) - sc.blrThick});
+    }
+    const double major = 0.5 * (sc.blrIn + sc.blrOut), minor = 0.5 * (sc.blrOut - sc.blrIn);
+    return std::max(std::abs(std::hypot(p.x, p.z) - major) - minor * 1.7,
+                    std::abs(p.y) - sc.blrThick * 1.5);
+}
+double volumeCap(const VolumeScene& sc, GVec3 p, int quality) {
+    return std::min(std::max(jetDist(sc, p, quality), sc.jetRadius * 0.5),
+                    std::max(blrDist(sc, p, quality), sc.blrThick * 0.25));
+}
+
+// Where each shader actually draws something (taken from the .frag files).
+bool insideJet(const VolumeScene& sc, GVec3 p, int quality) {
+    const double ay = std::abs(p.y), rxz = std::hypot(p.x, p.z);
+    if (ay > sc.jetLength) return false;
+    if (!quality) return rxz <= sc.jetRadius * (2.0 + 0.4 * ay / sc.jetLength);   // core + KH wobble
+    const double t = ay / sc.jetLength;
+    return rxz <= 1.3 * sc.jetRadius * (1.0 + 3.0 * std::pow(t, 0.6) + 5.0 * t);
+}
+bool insideBLR(const VolumeScene& sc, GVec3 p, int quality) {
+    if (!quality) {
+        const double r = glength(p);
+        return r > sc.blrIn && r < sc.blrOut && std::abs(p.y) < sc.blrThick;
+    }
+    const double major = 0.5 * (sc.blrIn + sc.blrOut), minor = 0.5 * (sc.blrOut - sc.blrIn);
+    return std::abs(std::hypot(p.x, p.z) - major) <= minor * 1.7 && std::abs(p.y) <= sc.blrThick * 1.5;
+}
+
+// Tiny LCG so the sampling is the same on every platform.
+struct Lcg {
+    unsigned long long s = 0x2545F4914F6CDD1DULL;
+    double next() { s = s * 6364136223846793005ULL + 1442695040888963407ULL; return double(s >> 11) * 0x1.0p-53; }
+};
+
+// Full shader march from a camera at camPos aimed through impact parameter b at
+// screen angle ang. Returns 0 escaped, 1 absorbed, 2 hit the disk, 3 out of steps.
+int marchScene(const VolumeScene& sc, GVec3 camPos, double b, double ang, int quality,
+               int budget, double isco, double diskOut, double escR) {
+    const double camR = glength(camPos);
+    const GVec3 front = gnormalize(camPos * -1.0);
+    const GVec3 right = gnormalize(gcross(front, GVec3{0.0, 1.0, 0.0}));
+    const GVec3 up = gcross(right, front);
+    const double sinT = b / camR;
+    GVec3 x = camPos;
+    GVec3 v = front * std::sqrt(1.0 - sinT * sinT) + (right * std::cos(ang) + up * std::sin(ang)) * sinT;
+    const GVec3 hv = gcross(x, v);
+    const double h2 = gdot(hv, hv);
+    GVec3 a = geoAccel(x, h2);
+    for (int i = 0; i < budget; ++i) {
+        const double r = glength(x), speed = glength(v);
+        if (r < 1.0) return 1;
+        if (r > escR && gdot(x, v) > 0.0) return 0;
+        const double dt = std::min(shaderGeoStep(r, quality), volumeCap(sc, x, quality) / std::max(speed, 1e-3));
+        const GVec3 prev = x;
+        if (quality) { geoAdvanceRK4(x, v, h2, dt); a = geoAccel(x, h2); }
+        else         geoAdvanceVerlet(x, v, a, h2, dt);
+        if ((prev.y < 0.0) != (x.y < 0.0)) {
+            const double f = prev.y / (prev.y - x.y);
+            const GVec3 hit = prev + (x + prev * -1.0) * f;
+            const double rHit = std::hypot(hit.x, hit.z);
+            if (rHit > isco && rHit < diskOut) return 2;
+        }
+    }
+    return 3;
+}
+}  // namespace
+
+bool testScientificVolumeCaps() {
+    const VolumeScene sc;
+
+    // (a) The cap really is safe: from a point clear of a volume, a step as long
+    // as its distance term can never land inside that volume.
+    Lcg rng;
+    for (int q : {1, 0}) {
+        for (int n = 0; n < 40000; ++n) {
+            const GVec3 p{(rng.next() - 0.5) * 120.0, (rng.next() - 0.5) * 120.0, (rng.next() - 0.5) * 120.0};
+            const GVec3 dir = gnormalize({rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5});
+            const double dJet = jetDist(sc, p, q), dBlr = blrDist(sc, p, q);
+            for (int k = 0; k <= 16; ++k) {
+                const double frac = k / 16.0 * 0.999;
+                if (dJet > 0.0 && insideJet(sc, p + dir * (dJet * frac), q)) {
+                    std::cerr << "[FAIL] volume cap (QUALITY " << q << "): jet step from ("
+                              << p.x << ", " << p.y << ", " << p.z << ") lands inside the jet\n";
+                    return false;
+                }
+                if (dBlr > 0.0 && insideBLR(sc, p + dir * (dBlr * frac), q)) {
+                    std::cerr << "[FAIL] volume cap (QUALITY " << q << "): BLR step from ("
+                              << p.x << ", " << p.y << ", " << p.z << ") lands inside the BLR\n";
+                    return false;
+                }
+            }
+        }
+    }
+
+    // (b) With the caps on, any ray that still runs out of steps has to be a
+    // near-critical one winding round the photon sphere. Those keep needing more
+    // steps the closer b gets to b_crit, so no budget catches all of them; what
+    // we can promise is that they stay within a pixel of the photon ring.
+    const double bCrit = 3.0 * std::sqrt(3.0) / 2.0;
+    const GVec3 cam{0.0, 7.0, 27.0};                           // OJ 287 start camera
+    const double onePixelB = glength(cam) * (M_PI / 3.0) / 1080.0;   // 60 deg FOV at 1080p
+    const double isco = bh3d::physics::computeISCO(0.38), diskOut = 26.0, escR = 72.0;
+    for (int q : {1, 0}) {
+        const int budget = q ? 300 : 200;
+        int outOfSteps = 0;
+        double worstMiss = 0.0;
+        for (double b = 2.2; b < 12.0; b += (std::abs(b - bCrit) < 0.05 ? 0.001 : 0.02)) {
+            for (int ai = 0; ai < 36; ++ai) {
+                if (marchScene(sc, cam, b, ai * M_PI / 18.0, q, budget, isco, diskOut, escR) != 3) continue;
+                ++outOfSteps;
+                worstMiss = std::max(worstMiss, std::abs(b - bCrit));
+            }
+        }
+        if (worstMiss >= onePixelB) {
+            std::cerr << "[FAIL] volume cap budget (QUALITY " << q << "): a ray " << worstMiss
+                      << " Rs from b_crit ran out of its " << budget << " steps (1 px = "
+                      << onePixelB << " Rs)\n";
+            return false;
+        }
+        std::cout << "[PASS] volume caps QUALITY " << q << ": safe, " << outOfSteps
+                  << " near-critical rays out of steps, all within " << worstMiss << " Rs of b_crit (< 1 px)\n";
+    }
+
+    // (c) The bounds above have to match what the shaders draw.
+    const std::string dir = AETHERION_SHADER_DIR;
+    const std::string glsl  = readTextFile(dir + "/bh3d_physics.glsl");
+    const std::string fast  = readTextFile(dir + "/BlackHole3D.frag");
+    const std::string photo = readTextFile(dir + "/BlackHole3D_PhotorealDisk.frag");
+    const char* needles[][2] = {
+        {"glsl",  "return jetRadius * 2.4;"},
+        {"glsl",  "jetRadius * 1.3 * (1.0 + 3.0 * pow(t, 0.6) + 5.0 * t)"},
+        {"glsl",  "abs(rel.y) - blrThickness * 1.5"},
+        {"glsl",  "max(blrInnerRadius - r, r - blrOuterRadius), abs(rel.y) - blrThickness"},
+        {"fast",  "if (radial > jetRadius * 2.0) return vec3(0.0);"},
+        {"fast",  "float wobbleAmp   = 0.40 * jetRadius * (ay / jetLength);"},
+        {"fast",  "if (r > blrInnerRadius && r < blrOuterRadius && blrAbsY < blrThickness)"},
+        {"photo", "jetRadius * (1.0 + 3.0 * pow(tHeight, 0.6) + tHeight * 5.0)"},
+        {"photo", "radJet < maxConeR * 1.3"},
+        {"photo", "if (abs(distFromRing) > torusMinorR * 1.7) return vec3(0.0);"},
+        {"photo", "if (abs(y) > blrThickness * 1.5) return vec3(0.0);"},
+    };
+    for (const auto& nd : needles) {
+        const std::string& src = std::string(nd[0]) == "glsl" ? glsl : (std::string(nd[0]) == "fast" ? fast : photo);
+        if (src.find(nd[1]) == std::string::npos) {
+            std::cerr << "[FAIL] volume caps: " << nd[0] << " shader no longer contains `" << nd[1]
+                      << "`, so the modelled jet/BLR bounds may be stale\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 #ifdef AETHERION_HAVE_CATALOG
 // Round-trip: the JSON catalog must reconstruct the compiled-in profiles
 // exactly. Keeps the two in lockstep until the C++ profiles are retired.
@@ -1092,7 +1361,7 @@ bool testCatalogRoundTrip() {
         return false;
     }
 
-    bool ok = true;
+    bool ok = true; // this is very bad practice to name a variable "ok" but it's fine here. "Do as I say, not as I do."
     auto fail = [&](size_t i, const std::string& what) {
         std::cerr << "[FAIL] catalog round-trip [" << i << "] "
                   << builtin[i].name << ": " << what << "\n";
@@ -1337,6 +1606,8 @@ int main() {
     ok = testNTSetupMatchesReference() && ok;
     ok = testRadianceLut() && ok;
     ok = testScientificDiskEmission() && ok;
+    ok = testShaderGeodesicSchedule() && ok;
+    ok = testScientificVolumeCaps() && ok;
 
 #ifdef AETHERION_HAVE_CATALOG
     // JSON catalog must reconstruct the compiled-in profiles exactly.

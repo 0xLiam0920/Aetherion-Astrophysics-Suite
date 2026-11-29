@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-    <id>io.github.0xLiam0920.AetherionSuite</id>
+    <id>io.github._0xLiam0920.AetherionSuite</id>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>GPL-3.0-or-later</project_license>
 
@@ -9,13 +9,13 @@
 
     <description>
         <p>
-            Aetherion is an interactive astrophysics simulation and research suite built
-            around general-relativistic black hole rendering. It provides a real-time
-            GPU ray-marched 3D black hole with photorealistic accretion disk, a 2D
-            orbital mechanics simulator, and a data analysis and object library for
-            astrophysical objects.
+            Aetherion is an analyticaltrophysics simulation/research engine built
+            around general-relativity and black hole rendering. The simulation contains real-time
+            GPU ray-marching, Kerr metrics, 3D black hole rendering with photorealism, a 2D
+            orbital mechanics simulator, and a (basic) data analysis and object library for
+            custom/preset objects.
         </p>
-        <p>Features include:</p>
+        <p>Features:</p>
         <ul>
             <li>Real-time 3D black hole ray-marching with Schwarzschild metric</li>
             <li>Photorealistic accretion disk with Doppler and gravitational redshift</li>
@@ -26,7 +26,7 @@
         </ul>
     </description>
 
-    <launchable type="desktop-id">io.github.0xLiam0920.AetherionSuite.desktop</launchable>
+    <launchable type="desktop-id">io.github._0xLiam0920.AetherionSuite.desktop</launchable>
 
     <url type="homepage">https://github.com/0xLiam0920/Aetherion-Astrophysics-Suite</url>
     <url type="bugtracker">https://github.com/0xLiam0920/Aetherion-Astrophysics-Suite/issues</url>
@@ -56,7 +56,7 @@
     <releases>
         <release version="0.2.0" date="2026-06-01">
             <description>
-                <p>Initial Flatpak release.</p>
+                <p>Initial release for Flatpak</p>
             </description>
         </release>
     </releases>

@@ -31,11 +31,11 @@ void BlackHolePreviewWidget::setStyle(PreviewStyle s)
     } else {
         setVisible(true);
         m_timer->start(TIMER_MS);
-    }
+    } // yanito 932
     update();
 }
 
-void BlackHolePreviewWidget::setStyle(const QString &key)
+void BlackHolePreviewWidget::setStyle(const QString &key) // there has to be a better way to do this (also desperately needs to be updated)
 {
     if      (key == "sgra")             setStyle(PreviewStyle::SGR_A);
     else if (key == "m87")              setStyle(PreviewStyle::M87);
@@ -846,7 +846,7 @@ void BlackHolePreviewWidget::drawContextBH(QPainter &p, QPointF c, float bhR,
             p.drawEllipse(QPointF(0,0), r, r);
         }
         p.restore();
-        // front half
+        // front half of the actual disc 
         p.save();
         p.setClipRect(0, int(c.y()), width(), height());
         p.translate(c); p.scale(1.f, scaleY);
@@ -1281,7 +1281,7 @@ void BlackHolePreviewWidget::paintSgraGasClump(QPainter &p)
 
     drawContextBH(p, c, bR, true, bR * 2.0f, 0.22f, QColor(90,70,55));
 
-    // Gas clump, elongated, colour based on phase (near pericentre = hotter)
+    // Gas clump, elongated, colour based on phase (near pericentre = hotter). See Physics.MD document for more info 
     float ang = m_angle * PI / 180.f;
     float dist = std::sqrt(std::pow(orbitA * std::cos(ang),2) + std::pow(orbitB * std::sin(ang),2));
     float heating = 1.f - std::min(dist / (orbitA * 1.1f), 1.f);

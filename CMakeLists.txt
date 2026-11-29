@@ -454,19 +454,19 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/icon.png)
     install(FILES icon.png DESTINATION share/aetherionsuite)
     install(FILES icon.png
         DESTINATION share/icons/hicolor/256x256/apps
-        RENAME io.github.0xLiam0920.AetherionSuite.png)
+        RENAME io.github._0xLiam0920.AetherionSuite.png)
 endif()
 if(EXISTS ${CMAKE_SOURCE_DIR}/icon_transparent.png)
     install(FILES icon_transparent.png DESTINATION share/aetherionsuite)
 endif()
 
 # Desktop entry and AppStream metadata (used by Flatpak and system package managers).
-if(EXISTS ${CMAKE_SOURCE_DIR}/flatpak/io.github.0xLiam0920.AetherionSuite.desktop)
-    install(FILES flatpak/io.github.0xLiam0920.AetherionSuite.desktop
+if(EXISTS ${CMAKE_SOURCE_DIR}/flatpak/io.github._0xLiam0920.AetherionSuite.desktop)
+    install(FILES flatpak/io.github._0xLiam0920.AetherionSuite.desktop
         DESTINATION share/applications)
 endif()
-if(EXISTS ${CMAKE_SOURCE_DIR}/flatpak/io.github.0xLiam0920.AetherionSuite.metainfo.xml)
-    install(FILES flatpak/io.github.0xLiam0920.AetherionSuite.metainfo.xml
+if(EXISTS ${CMAKE_SOURCE_DIR}/flatpak/io.github._0xLiam0920.AetherionSuite.metainfo.xml)
+    install(FILES flatpak/io.github._0xLiam0920.AetherionSuite.metainfo.xml
         DESTINATION share/metainfo)
 endif()
 
