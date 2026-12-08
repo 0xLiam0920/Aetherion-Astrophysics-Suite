@@ -49,6 +49,14 @@ struct BlackHoleProfile {
     bool              defaultCGM;    // Whether Circumgalactic Medium is visible by default
     bool              isHypothetical; // Whether this is a hypothetical object (Observation still pending)
 
+    // Observables, filled from the catalog "observation" block. 0 means unknown.
+    double            distance_m           = 0.0;  // angular-diameter distance [m]
+    double            shadowPredictedUas   = 0.0;  // Schwarzschild shadow diameter seen from Earth [uas]
+    double            shadowMeasuredUas    = 0.0;  // telescope measurement [uas], 0 = none
+    double            shadowMeasuredErrUas = 0.0;
+    std::string       shadowMeasuredQuantity;      // "shadow" or "ring"
+    bool              shadowObscured       = false; // a gas envelope (black-hole star) would hide it
+
     // Orbiting bodies (stars / clouds / clusters / companions). When non-empty,
     // these REPLACE the legacy single config.orbital body for this profile.
     std::vector<GalaxyBody3D> galaxyBodies;
@@ -319,7 +327,7 @@ inline BlackHoleProfile sgrAstar() {
 inline BlackHoleProfile momBHStar1() {
     BlackHoleProfile p;
     p.name        = "MoM-BH*-1";
-    p.description = "Black hole star: ~100,000 Msun core  in a solar-system-sized hydrogen shell (z~6, JWST little red dot)";
+    p.description = "Black hole star: ~100,000 Msun core  in a solar-system-sized hydrogen shell (z = 7.76, JWST little red dot)";
     p.massSolar   = 1.0e5;
 
     cfg::SimConfig c;

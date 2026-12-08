@@ -11,6 +11,10 @@
   "isGalacticCenter": false,
   "massSolar": 6.61,
   "name": "A0620-00",
+  "observation": {
+    "distancePc": 1060.0,
+    "distanceRef": "Cantrell et al. 2010, ApJ 710, 1127"
+  },
   "schema": 1,
   "sortKey": 90,
   "spin": 0.12,

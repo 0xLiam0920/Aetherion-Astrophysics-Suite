@@ -14,6 +14,10 @@
 #include "src/2D/2D-physics/schwarzschild.hpp"
 #include "src/2D/2D-physics/units.hpp"
 #include "src/2D/2D-simulation/photon.hpp"
+#include "src/2D/2D-simulation/FITS_export.hpp"
+#include "src/common/observables.hpp"
+#include <filesystem>
+#include <map>
 #include "src/3D/bh3d_blackbody.hpp"
 #include "src/3D/bh3d_shaderinject.hpp"
 
@@ -24,10 +28,10 @@
 #endif
 
 // The JSON-catalog round-trip test needs glm (config.hpp) and nlohmann/json.
-// The lightweight CI job (a bare `c++ -I. …` invocation) has neither on its
-// include path, so we compile this block in only when both are available —
+// The lightweight CI job (a bare `c++ -I. ...` invocation) has neither on its
+// include path, so we compile this block in only when both are available
 // which is exactly the CMake build, where the catalog dir is passed via
-// AETHERION_CATALOG_DIR. CI keeps running the five GUI-free physics tests.
+// AETHERION_CATALOG_DIR. The bare CI job skips it; the full-build CI job runs it.
 #if defined(__has_include)
 #  if __has_include(<glm/glm.hpp>) && __has_include(<nlohmann/json.hpp>)
 #    define AETHERION_HAVE_CATALOG 1
@@ -1333,6 +1337,120 @@ bool testScientificVolumeCaps() {
     return true;
 }
 
+// FITS export sanity check. Every TUNITn should be a real FITS unit (astropy
+// rejects "rg" and "M"), metre columns should say "m", and M_GEOM needs to be
+// in the header so the "units of M" columns can be converted.
+bool testFITSUnits() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aetherion_fits_units_test";
+    fs::create_directories(dir);
+
+    FITSExport::SimulationMetadata meta;
+    meta.M_BH     = 4.3e6;
+    meta.M_geom_m = units::solarMassToGeomMeters(meta.M_BH);
+    meta.valid    = true;
+
+    std::vector<std::pair<double, double>> trail = {{1.0, 2.0}, {3.0, 4.0}};
+    std::vector<PhotonDeflection> defl(1);
+    ConservationTracker cons;
+    BondiAccretionTracker acc;
+    GasRadialProfile gas; gas.valid = true;
+    SEDSnapshot sed;      sed.valid = true;
+
+    const std::vector<std::string> files = {"orbit", "defl", "cons", "acc", "gas", "sed"};
+    bool wrote = FITSExport::exportOrbitData((dir / "orbit.fits").string(), trail, meta)
+              && FITSExport::exportDeflectionTable((dir / "defl.fits").string(), defl, meta)
+              && FITSExport::exportConservationHistory((dir / "cons.fits").string(), cons, meta)
+              && FITSExport::exportAccretionHistory((dir / "acc.fits").string(), acc, meta)
+              && FITSExport::exportGasRadialProfile((dir / "gas.fits").string(), gas, meta)
+              && FITSExport::exportSED((dir / "sed.fits").string(), sed, meta);
+    if (!wrote) {
+        std::cerr << "[FAIL] FITS units: an export call returned false\n";
+        return false;
+    }
+
+    // whitelist of units we emit, all valid FITS. add more here if a table needs them
+    const std::set<std::string> allowed = {"m", "s", "rad", "deg", "kg/s", "W", "kg/m3", "m/s", "Hz", "W/Hz"};
+    const std::regex tunit(R"(TUNIT(\d+)\s*=\s*'([^']*)')");
+    const std::regex ttype(R"(TTYPE(\d+)\s*=\s*'([^' ]*))");
+    // these hold metres (geometric units, G=c=1). not exhaustive, SED cols not checked
+    const std::set<std::string> metreCols = {"WORLD_X", "WORLD_Y", "RADIUS", "IMPACT_B", "PROPER_TIME"};
+
+    for (const auto& name : files) {
+        std::ifstream in(dir / (name + ".fits"), std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (bytes.find("M_GEOM  =") == std::string::npos) {
+            std::cerr << "[FAIL] FITS units: " << name << ".fits has no M_GEOM card\n";
+            return false;
+        }
+        std::map<std::string, std::string> colName, colUnit;
+        for (size_t pos = 0; pos + 80 <= bytes.size(); pos += 80) {
+            const std::string card = bytes.substr(pos, 80);
+            std::smatch m;
+            if (std::regex_search(card, m, tunit)) colUnit[m[1]] = m[2];
+            if (std::regex_search(card, m, ttype)) colName[m[1]] = m[2];
+        }
+        for (const auto& [idx, unit] : colUnit) {
+            std::string u = unit;
+            u.erase(u.find_last_not_of(' ') + 1);
+            if (!allowed.count(u)) {
+                std::cerr << "[FAIL] FITS units: " << name << ".fits column " << colName[idx]
+                          << " uses non-FITS unit '" << u << "'\n";
+                return false;
+            }
+        }
+        for (const auto& [idx, col] : colName) {
+            if (metreCols.count(col)) {
+                std::string u = colUnit.count(idx) ? colUnit[idx] : "";
+                u.erase(u.find_last_not_of(' ') + 1);
+                if (u != "m") {
+                    std::cerr << "[FAIL] FITS units: " << col << " holds metres but is labelled '" << u << "'\n";
+                    return false;
+                }
+            }
+        }
+    }
+    fs::remove_all(dir);
+    std::cout << "[PASS] FITS units: all " << files.size() << " tables use valid FITS units and carry M_GEOM\n";
+    return true;
+}
+
+// Observables (F6): D_A against astropy Planck18, and the shadow formula against
+// numbers worked out by hand. No catalog/GUI deps so it runs in the bare CI job.
+bool testObservables() {
+    // Reference D_A [Mpc] from astropy.cosmology.Planck18 (astropy 7.2).
+    const double ref[][2] = {
+        {0.0169, 73.346}, {0.158339, 582.730}, {0.3056, 960.365}, {0.596, 1415.891},
+        {2.219, 1744.172}, {3.962, 1472.171}, {7.76, 1034.250}, {10.073, 871.676}};
+    observables::Cosmology cosmo;
+    for (const auto& r : ref) {
+        const double dA = cosmo.angularDiameterDistance_m(r[0]) / observables::PARSEC_M / 1.0e6;
+        if (std::abs(dA - r[1]) / r[1] > 2.0e-3) {
+            std::cerr << "[FAIL] observables: D_A(z=" << r[0] << ") = " << dA
+                      << " Mpc, astropy Planck18 = " << r[1] << " Mpc (> 0.2% apart)\n";
+            return false;
+        }
+    }
+    // theta = 2 sqrt(27) G M / (c^2 D). Sgr A*: 4.3e6 Msun at 8277 pc -> 53.3 uas.
+    const double sgr = observables::shadowAngularDiameter_uas(4.3e6, 8277.0 * observables::PARSEC_M);
+    // M87*: 6.5e9 Msun at 16.8 Mpc -> 39.7 uas.
+    const double m87 = observables::shadowAngularDiameter_uas(6.5e9, 16.8e6 * observables::PARSEC_M);
+    if (std::abs(sgr - 53.3) > 0.1 || std::abs(m87 - 39.7) > 0.1) {
+        std::cerr << "[FAIL] observables: shadow Sgr A* " << sgr << " uas (want 53.3), M87* "
+                  << m87 << " uas (want 39.7)\n";
+        return false;
+    }
+    // unknown distance should give 0 and not inf/NaN
+    if (observables::shadowAngularDiameter_uas(1.0e6, 0.0) != 0.0 ||
+        observables::angularDiameterDistance_m(0.0, 0.0) != 0.0) {
+        std::cerr << "[FAIL] observables: unknown distance did not return 0\n";
+        return false;
+    }
+    std::cout << "[PASS] observables: D_A within 0.2% of astropy Planck18 for z = 0.017..10.1; "
+                 "shadow Sgr A* " << sgr << " uas, M87* " << m87 << " uas\n";
+    return true;
+}
+
 #ifdef AETHERION_HAVE_CATALOG
 // Round-trip: the JSON catalog must reconstruct the compiled-in profiles
 // exactly. Keeps the two in lockstep until the C++ profiles are retired.
@@ -1570,52 +1688,126 @@ bool testISCOAuto() {
     std::cout << "[PASS] black-hole mass carried through makeOrbitalBody -> OrbitalBody\n";
     return true;
 }
+// F6: every catalog black hole with a known distance gets a shadow prediction,
+// and where the EHT has measured one with an independently known mass, the
+// prediction must agree within 1 sigma. Prints the full table.
+bool testCatalogShadows() {
+    const std::string dir = AETHERION_CATALOG_DIR;
+    auto lr = catalog::loadDir(dir);
+    if (!lr.ok()) { std::cerr << "[FAIL] catalog shadows: no catalog at " << dir << "\n"; return false; }
+    int predicted = 0, compared = 0;
+    std::cout << "        object               D_A [Mpc]      shadow [uas]   measured\n";
+    for (const auto& e : lr.entries) {
+        const BlackHoleProfile p = bh3d_catalog::toProfile(e);
+        if (p.shadowPredictedUas <= 0.0) continue;
+        ++predicted;
+        char line[200];
+        std::snprintf(line, sizeof line, "        %-20s %12.6g %15.4g", p.name.c_str(),
+                      p.distance_m / observables::PARSEC_M / 1.0e6, p.shadowPredictedUas);
+        std::cout << line;
+        if (p.shadowMeasuredUas > 0.0) {
+            std::cout << "   " << p.shadowMeasuredQuantity << " " << p.shadowMeasuredUas
+                      << " +/- " << p.shadowMeasuredErrUas;
+            if (e.observation.massIndependentOfShadow) {
+                ++compared;
+                if (!observables::withinSigma(p.shadowPredictedUas, p.shadowMeasuredUas,
+                                              p.shadowMeasuredErrUas)) {
+                    std::cout << "\n";
+                    std::cerr << "[FAIL] catalog shadows: " << p.name << " predicts "
+                              << p.shadowPredictedUas << " uas, outside 1 sigma of the measurement\n";
+                    return false;
+                }
+                std::cout << "  (independent mass: within 1 sigma)";
+            } else {
+                std::cout << "  (mass derived from the image: not an independent test)";
+            }
+        }
+        if (p.shadowObscured) std::cout << "  [hidden by envelope]";
+        std::cout << "\n";
+    }
+    if (predicted < 15 || compared < 1) {
+        std::cerr << "[FAIL] catalog shadows: only " << predicted << " predictions, "
+                  << compared << " independent comparisons (expected >= 15 and >= 1)\n";
+        return false;
+    }
+    std::cout << "[PASS] catalog shadows: " << predicted << " predictions, "
+              << compared << " independent EHT comparison(s) within 1 sigma\n";
+    return true;
+}
+
 #endif  // AETHERION_HAVE_CATALOG
 
 }  // namespace
 
+// counts every test main() actually runs, so a silently #ifdef-ed out block
+// shows up as a smaller number in the summary line
+static int g_testsRun = 0;
+static bool runTest(bool (*fn)()) {
+    ++g_testsRun;
+    return fn();
+}
+
 int main() {
     bool ok = true;
 
-    ok = testSolarGrazingDeflection() && ok;
-    ok = testTimelikeConservationLongRun() && ok;
-    ok = testPhotonCaptureThreshold() && ok;
-    ok = testPeriapsisTurningPoint() && ok;
-    ok = testStrongDeflectionGrowth() && ok;
+    ok = runTest(testSolarGrazingDeflection) && ok;
+    ok = runTest(testTimelikeConservationLongRun) && ok;
+    ok = runTest(testPhotonCaptureThreshold) && ok;
+    ok = runTest(testPeriapsisTurningPoint) && ok;
+    ok = runTest(testStrongDeflectionGrowth) && ok;
 
     // Accretion-disk colour physics, shared with the GPU shader's LUT.
-    ok = testBlackbodyMonotonicBlueness() && ok;
-    ok = testBlackbodyReferencePoints() && ok;
-    ok = testNovikovThorneProfile() && ok;
-    ok = testComputeISCO() && ok;
-    ok = testDiskColourGradient() && ok;
+    ok = runTest(testBlackbodyMonotonicBlueness) && ok;
+    ok = runTest(testBlackbodyReferencePoints) && ok;
+    ok = runTest(testNovikovThorneProfile) && ok;
+    ok = runTest(testComputeISCO) && ok;
+    ok = runTest(testDiskColourGradient) && ok;
 
     // Beta 3 engine: exact geodesic integrator + disk physics (shared shader math).
-    ok = testGeodesicShadowEdge() && ok;
-    ok = testGeodesicWeakDeflection() && ok;
-    ok = testGeodesicMatches2D() && ok;
-    ok = testLowQualityShadow() && ok;
-    ok = testDiskRedshift() && ok;
-    ok = testBlackbodyLinearRadiance() && ok;
+    ok = runTest(testGeodesicShadowEdge) && ok;
+    ok = runTest(testGeodesicWeakDeflection) && ok;
+    ok = runTest(testGeodesicMatches2D) && ok;
+    ok = runTest(testLowQualityShadow) && ok;
+    ok = runTest(testDiskRedshift) && ok;
+    ok = runTest(testBlackbodyLinearRadiance) && ok;
 
     // Step 0: shared GLSL injection + no duplicate declarations across shaders.
-    ok = testShaderInjection() && ok;
-    ok = testSharedShaderNoDuplicates() && ok;
+    ok = runTest(testShaderInjection) && ok;
+    ok = runTest(testSharedShaderNoDuplicates) && ok;
 
     // Steps 2 + 3: exact Kerr redshift, NT constants, radiance LUT.
-    ok = testNTSetupMatchesReference() && ok;
-    ok = testRadianceLut() && ok;
-    ok = testScientificDiskEmission() && ok;
-    ok = testShaderGeodesicSchedule() && ok;
-    ok = testScientificVolumeCaps() && ok;
+    ok = runTest(testNTSetupMatchesReference) && ok;
+    ok = runTest(testRadianceLut) && ok;
+    ok = runTest(testScientificDiskEmission) && ok;
+    ok = runTest(testShaderGeodesicSchedule) && ok;
+    ok = runTest(testScientificVolumeCaps) && ok;
+
+    // FITS units
+    ok = runTest(testFITSUnits) && ok;
+    ok = runTest(testObservables) && ok;
 
 #ifdef AETHERION_HAVE_CATALOG
     // JSON catalog must reconstruct the compiled-in profiles exactly.
-    ok = testCatalogRoundTrip() && ok;
+    ok = runTest(testCatalogRoundTrip) && ok;
     // Beta 3 engine: auto-ISCO inner radius and GR orbital precession.
-    ok = testISCOAuto() && ok;
-    ok = testOrbitPrecession() && ok;
+    ok = runTest(testISCOAuto) && ok;
+    ok = runTest(testOrbitPrecession) && ok;
+    ok = runTest(testCatalogShadows) && ok;
 #endif
+
+#ifdef AETHERION_HAVE_CATALOG
+    const bool catalogCompiled = true;
+#else
+    const bool catalogCompiled = false;
+#endif
+    std::cout << "Ran " << g_testsRun << " tests (catalog tests "
+              << (catalogCompiled ? "compiled in" : "SKIPPED, glm/nlohmann not found") << ")\n";
+
+    // The full CMake CI job sets this so a missing glm/json can't quietly skip tests
+    if (!catalogCompiled && std::getenv("AETHERION_REQUIRE_CATALOG")) {
+        std::cerr << "AETHERION_REQUIRE_CATALOG is set but catalog tests were not compiled\n";
+        return EXIT_FAILURE;
+    }
 
     if (!ok) {
         std::cerr << "Physics regression tests FAILED\n";

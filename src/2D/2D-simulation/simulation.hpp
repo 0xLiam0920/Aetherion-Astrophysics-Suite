@@ -2271,9 +2271,12 @@ public:
         // downstream tools can recover units and physical context without
         // any out-of-band sidecar metadata.
         FITSExport::SimulationMetadata meta;
-        meta.M_BH    = (activePresetIdx >= 0 && activePresetIdx < NUM_BH2D_PRESETS)
-                         ? BH2D_PRESETS[activePresetIdx].massSolar
-                         : 0.0;
+        // pull the mass from the live metric instead of the preset table. custom
+        // BHs have no preset (M_BH came out as 0 before) and a merger remnant
+        // isn't the same mass as whatever preset it started from.
+        // FIXME: double check this after a merger, haven't tried it much
+        meta.M_geom_m = bh.metric.M;
+        meta.M_BH     = bh.metric.M / units::solarMassToGeomMeters(1.0);
         meta.c_s     = Schwarzschild::soundSpeedFromTemp(gasTemperatureK);
         meta.r_Bondi = (meta.c_s > 0.0)
                          ? bh.metric.bondiRadius(meta.c_s) / bh.metric.M

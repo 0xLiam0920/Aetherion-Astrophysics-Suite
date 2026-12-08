@@ -11,6 +11,10 @@
   "isGalacticCenter": false,
   "massSolar": 6.3,
   "name": "GRO J1655-40",
+  "observation": {
+    "distancePc": 3200.0,
+    "distanceRef": "Hjellming & Rupen 1995, Nature 375, 464"
+  },
   "schema": 1,
   "sortKey": 100,
   "spin": 0.7,

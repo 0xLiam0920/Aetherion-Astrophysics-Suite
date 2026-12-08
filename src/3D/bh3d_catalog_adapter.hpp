@@ -9,6 +9,7 @@
 // ============================================================
 
 #include "../common/catalog.hpp"
+#include "../common/observables.hpp"
 #include "bh3d_blackbody.hpp"   // bh3d::physics::computeISCO (Step 5 auto-ISCO)
 #include "bh3d_presets.hpp"     // BlackHoleProfile, GalaxyBody3D(Type) (global namespace)
 #include "config.hpp"
@@ -41,6 +42,11 @@ inline void applyDisk(const json& j, cfg::DiskConfig& d) {
     // toProfile/applySecondary), so only read it here when it's numeric.
     if (j.contains("innerRadius") && j["innerRadius"].is_number())
         d.innerRadius = j["innerRadius"].get<float>();
+    // README: "isco" is the only string allowed. Anything else (i.e, "ISCO") keeps the
+    // default radius instead of quietly turning auto-ISCO on or off.Please be very, VERY careful when messing with this
+    else if (j.contains("innerRadius") && j["innerRadius"] != "isco")
+        std::cerr << "[catalog] ignoring disk.innerRadius " << j["innerRadius"].dump()
+                  << " (want a number or \"isco\")\n";
     d.outerRadius          = j.value("outerRadius",          d.outerRadius);
     d.halfThickness        = j.value("halfThickness",        d.halfThickness);
     d.peakTemp             = j.value("peakTemp",             d.peakTemp);
@@ -137,10 +143,10 @@ inline BlackHoleProfile toProfile(const catalog::Entry& e) {
         p.hasSecondaryBH = v["secondary"].value("enabled", false);
         applySecondary(v["secondary"], p.secondaryConfig);
     }
-    // Step 5: auto-ISCO inner radius. When the JSON sets disk.innerRadius to
-    // the string "isco", derive it from the (already-applied) spin. A numeric
-    // value was already stored by applyDisk() above; an absent key keeps the
-    // compiled-in default, exactly like every other sparse override.
+    // Auto-ISCO implementation Dec 8 2026 (opt-in only). It happens just when the JSON says
+    // disk.innerRadius = "isco" (derived from the spin applied above). A number
+    // was already stored by applyDisk(), and no key at all keeps the compiled-in
+    // default, same as any other sparse override.
     {
         const json& dj = v.value("disk", json::object());
         if (dj.contains("innerRadius") && dj["innerRadius"].is_string() &&
@@ -163,6 +169,19 @@ inline BlackHoleProfile toProfile(const catalog::Entry& e) {
         p.galaxyBodies.push_back({ bodyType(b.type), (float)b.semiMajorRs,
                                    (float)b.eccentricity, (float)b.inclination,
                                    b.label, (float)b.massSolar });
+
+    // Observables, i.e. what a telescope on Earth would see. Only real black holes
+    // get a shadow prediction. Horizonless / neutron star objects (gravastar,
+    // boson star, HV 2112, RX J1856) don't cast one in this model.
+    const auto& o = e.observation;
+    p.distance_m = observables::angularDiameterDistance_m(o.distancePc, o.redshift);
+    const bool castsShadow = !p.config.blackHole.horizonless && !p.config.bhStar.neutronStarCore;
+    if (castsShadow)
+        p.shadowPredictedUas = observables::shadowAngularDiameter_uas(e.massSolar, p.distance_m);
+    p.shadowObscured         = p.config.bhStar.enabled;  // BH star, the gas envelope hides it
+    p.shadowMeasuredUas      = o.shadowMeasuredUas;
+    p.shadowMeasuredErrUas   = o.shadowMeasuredErrUas;
+    p.shadowMeasuredQuantity = o.shadowMeasuredQuantity;
     return p;
 }
 

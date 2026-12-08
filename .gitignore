@@ -2,11 +2,11 @@ build/
 
 # macOS metadata
 .DS_Store
-**/.DS_Store
 
 # Python cache
 __pycache__/
 *.pyc
+.cache/
 
 # Editor artifacts
 *.swp
@@ -27,3 +27,4 @@ build-flatpak/
 *.flatpak
 
 *.bak
+

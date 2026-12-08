@@ -4,6 +4,10 @@
   "learnMoreUrl": "https://en.wikipedia.org/wiki/UHZ1",
   "massSolar": 50000000.0,
   "name": "UHZ1",
+  "observation": {
+    "distanceRef": "Goulding et al. 2023, ApJL 955, L24",
+    "redshift": 10.073
+  },
   "schema": 1,
   "sortKey": 160,
   "spin": 0.2,

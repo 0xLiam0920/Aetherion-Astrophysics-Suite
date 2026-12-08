@@ -47,6 +47,15 @@
   "isGalacticCenter": true,
   "massSolar": 6500000000.0,
   "name": "M87*",
+  "observation": {
+    "distancePc": 16800000.0,
+    "distanceRef": "EHT Collaboration 2019, ApJL 875, L6",
+    "massIndependentOfShadow": false,
+    "shadowMeasuredErrUas": 3.0,
+    "shadowMeasuredQuantity": "ring",
+    "shadowMeasuredUas": 42.0,
+    "shadowRef": "EHT Collaboration 2019, ApJL 875, L1/L6"
+  },
   "schema": 1,
   "sortKey": 20,
   "spin": 0.9,

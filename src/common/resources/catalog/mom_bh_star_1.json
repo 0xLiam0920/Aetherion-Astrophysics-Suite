@@ -1,9 +1,13 @@
 {
-  "description": "Black hole star: ~100,000 Msun core  in a solar-system-sized hydrogen shell (z~6, JWST little red dot)",
+  "description": "Black hole star: ~100,000 Msun core  in a solar-system-sized hydrogen shell (z = 7.76, JWST little red dot)",
   "isGalacticCenter": false,
   "learnMoreUrl": "https://en.wikipedia.org/wiki/Quasi-star",
   "massSolar": 100000.0,
   "name": "MoM-BH*-1",
+  "observation": {
+    "distanceRef": "Naidu et al., Nature (MoM survey), z = 7.76",
+    "redshift": 7.76
+  },
   "schema": 1,
   "sortKey": 140,
   "spin": 0.3,

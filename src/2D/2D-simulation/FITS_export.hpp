@@ -123,7 +123,8 @@ static std::string keyVal(const std::string& key, double val, const std::string&
 // the data attached to the primary HDU header so downstream analysis tools
 // can reconstruct units and physical context without out-of-band metadata.
 struct SimulationMetadata {
-    double M_BH      = 0.0;   // black hole geometric mass [M_sun]
+    double M_BH      = 0.0;   // black hole mass [M_sun]
+    double M_geom_m  = 0.0;   // same mass but as a length, GM/c^2 [m]. multiply any "units of M" value by this to get metres
     double c_s       = 0.0;   // sound speed [units of c]
     double r_Bondi   = 0.0;   // Bondi radius [units of M = r_g/2 ; equivalently the value reported by Schwarzschild::bondiRadius / M]
     double beta      = 0.0;   // dimensionless v/c of the exported body (orbital velocity)
@@ -143,11 +144,13 @@ static int writePrimaryHDU(std::ofstream& f, const SimulationMetadata& meta = {}
     // core Bondi-accretion parameters required for research reproducibility.
     if (meta.valid) {
         writeCard(f, keyVal("M_BH",    meta.M_BH,    "[Msun] black hole mass"));                 n++;
+        writeCard(f, keyVal("M_GEOM",  meta.M_geom_m, "[m] GM/c^2, the length unit M"));         n++;
         writeCard(f, keyVal("C_S",     meta.c_s,     "[c] gas sound speed"));                    n++;
         writeCard(f, keyVal("R_BONDI", meta.r_Bondi, "[M] Bondi accretion radius"));             n++;
         writeCard(f, keyVal("BETA",    meta.beta,    "[c] orbital velocity v/c of exported body")); n++;
         writeCard(f, "COMMENT Parameters above describe the simulation that produced this HDU.");  n++;
         writeCard(f, "COMMENT Units: M_BH solar masses; C_S, BETA in units of c; R_BONDI in M.");  n++;
+        writeCard(f, "COMMENT A value in units of M times M_GEOM gives metres; divide by c for s."); n++;
     }
 
     writeCard(f, "END"); n++;
@@ -158,9 +161,13 @@ static int writePrimaryHDU(std::ofstream& f, const SimulationMetadata& meta = {}
 /*------------------------------------  Binary Table HDU Writer ------------------------------------*/
 // colNames:   column labels
 // colFormats: FITS TFORM strings e.g. "1D" (double), "1J" (int32), "1L" (logical)
-// colUnits:   physical units per column (empty string = none)
+// colUnits:   physical units per column (empty string = none). Has to be a real
+//             FITS unit (see sec 4.3 of the 4.0 standard): "m", "s", "rad", "kg/s" etc.
+//             "units of M" isn't one, so leave those blank and explain in extraCards.
+//             (astropy yelled at us about "rg" and "M", hence this note)
 // nRows:      number of data rows to write
 // writeData:  lambda/callback that writes the binary row data
+// extraCards: optional COMMENT lines for this table's header, truncated to fit a card
 template<typename DataWriter> // will this cause a memory leak? Who knows! it's a gamble :)
 static void writeBinTableHDU(
     std::ofstream& f,
@@ -170,7 +177,8 @@ static void writeBinTableHDU(
     const std::vector<std::string>& colUnits,
     int nRows, 
     int rowBytes,
-    DataWriter writeData)
+    DataWriter writeData,
+    const std::vector<std::string>& extraCards = {})
 {
     int nCols = (int)colNames.size();
 
@@ -197,6 +205,8 @@ static void writeBinTableHDU(
             cards.push_back(keyVal(key, colUnits[i]));
         }
     }
+    for (const auto& text : extraCards)
+        cards.push_back("COMMENT " + text.substr(0, 72)); // 80 char cards, 8 for the keyword. TODO: wrap instead of chopping
     cards.push_back("END");
 
     for (auto& c : cards) {
@@ -242,7 +252,7 @@ inline bool exportOrbitData(
     writeBinTableHDU(f, "ORBIT",
         {"WORLD_X", "WORLD_Y", "RADIUS", "PHI"},
         {"1D",      "1D",      "1D",     "1D"},
-        {"rg",      "rg",      "rg",     "rad"},
+        {"m",       "m",       "m",      "rad"},
         nRows, 32,
         [&](std::ofstream& out) {
             for (auto& [x, y] : trail) {
@@ -273,7 +283,7 @@ inline bool exportDeflectionTable(
     writeBinTableHDU(f, "DEFLECTION",
         {"IMPACT_B",         "DEFL_RAD",      "DEFL_DEG",      "CAPTURED"},
         {"1D",                "1D",             "1D",             "1J"},
-        {"rg",                "rad",            "deg",            ""},
+        {"m",                 "rad",            "deg",            ""},
         nRows, 28,
         [&](std::ofstream& out) {
             for (auto& d : table) {
@@ -305,7 +315,7 @@ inline bool exportConservationHistory(
     writeBinTableHDU(f, "CONSERVATION",
         {"PROPER_TIME", "ENERGY_DRIFT"},
         {"1D",          "1D"},
-        {"M",           ""},
+        {"m",           ""},
         nRows, 16,
         [&](std::ofstream& out) {
             for (auto& [t, d] : tracker.driftHistory) {
@@ -314,7 +324,9 @@ inline bool exportConservationHistory(
                 out.write(reinterpret_cast<char*>(&tv), 8);
                 out.write(reinterpret_cast<char*>(&dv), 8);
             }
-        });
+        },
+        {"PROPER_TIME is c*tau in metres (G=c=1), divide by c for seconds.",
+                 "ENERGY_DRIFT = (E-E0)/E0, signed and dimensionless."});
     return true;
 }
 
@@ -368,7 +380,7 @@ inline bool exportAccretionHistory(
     writeBinTableHDU(f, "ACCRETION",
         {"TIME",   "MDOT_BND",  "MDOT_BHL",  "L_BOL"},
         {"1D",     "1D",         "1D",         "1D"},
-        {"M",      "kg/s",       "kg/s",       "W"},
+        {"",       "kg/s",       "kg/s",       "W"},
         nRows, 32,
         [&](std::ofstream& out) {
             for (const auto& e : tracker.history) {
@@ -381,7 +393,9 @@ inline bool exportAccretionHistory(
                 out.write(reinterpret_cast<char*>(&m2), 8);
                 out.write(reinterpret_cast<char*>(&L),  8);
             }
-        });
+        },
+        {"TIME is in units of M, no FITS unit for that. Seconds = TIME * M_GEOM / c",
+                 "(M_GEOM lives in the primary header)"});
     return true;
 }
 
@@ -402,7 +416,7 @@ inline bool exportGasRadialProfile(
     writeBinTableHDU(f, "GAS_PROF",
         {"R",      "RHO",       "V_RAD",   "C_S"},
         {"1D",     "1D",         "1D",      "1D"},
-        {"M",      "kg/m3",      "m/s",     "m/s"},
+        {"",       "kg/m3",      "m/s",     "m/s"},
         nRows, 32,
         [&](std::ofstream& out) {
             for (int i = 0; i < nRows; ++i) {
@@ -415,7 +429,9 @@ inline bool exportGasRadialProfile(
                 out.write(reinterpret_cast<char*>(&vr), 8);
                 out.write(reinterpret_cast<char*>(&cs), 8);
             }
-        });
+        },
+        {"R is in units of M, no FITS unit for that. Metres = R * M_GEOM",
+                 "(M_GEOM lives in the primary header)"});
     return true;
 }
 

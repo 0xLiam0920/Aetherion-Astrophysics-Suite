@@ -19,7 +19,7 @@ A note on this one: Eventually, I will add a plugin system that allows users to 
 
 The suite uses C++ version 20 and requires a CMAKE version greater than or equal to v3.10. It depends on Qt6, SFML 3x, GLM,
 OpenGL, and (*NON APPLE ONLY*) GLEW. Dear ImGui and ImGui-SFML are
-Already provided under `external/`. See the DEPENDENCIES file (`DEPENDENCIES.md`) for the full list and platform install tutorials.
+Already provided under `external/`. See the DEPENDENCIES file (`Dependencies.md`) for the full list and platform install tutorials.
 
 For user convenience, I have written scripts to help with configuration/building-related steps:
 

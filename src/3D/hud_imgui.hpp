@@ -218,6 +218,18 @@ inline bool drawPresetMenu(bh3d::State& s) {
             ImGui::PopStyleColor();
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s", p.description.c_str());
+            // shadow size from Earth. Schwarzschild estimate, Kerr moves it <4% or so
+            if (p.shadowPredictedUas > 0.0) {
+                const char* unit = "uas";
+                double shown = p.shadowPredictedUas;
+                if (shown < 0.01) { shown *= 1.0e3; unit = "nas"; }   // nano-arcsec
+                ImGui::TextDisabled("Shadow from Earth: %.3g %s%s", shown, unit,
+                                    p.shadowObscured ? " (hidden by gas envelope)" : "");
+                if (p.shadowMeasuredUas > 0.0)
+                    ImGui::TextDisabled("  EHT measured %s: %.1f +/- %.1f uas",
+                                        p.shadowMeasuredQuantity.c_str(),
+                                        p.shadowMeasuredUas, p.shadowMeasuredErrUas);
+            }
             ImGui::PopTextWrapPos();
         }
 

@@ -25,6 +25,10 @@
   "isGalacticCenter": true,
   "massSolar": 18350000000.0,
   "name": "OJ 287",
+  "observation": {
+    "distanceRef": "Sitko & Junkkarinen 1985, PASP 97, 1158",
+    "redshift": 0.3056
+  },
   "schema": 1,
   "sortKey": 120,
   "spin": 0.38,

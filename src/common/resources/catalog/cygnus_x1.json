@@ -12,6 +12,10 @@
   "isGalacticCenter": false,
   "massSolar": 21.2,
   "name": "Cygnus X-1",
+  "observation": {
+    "distancePc": 2220.0,
+    "distanceRef": "Miller-Jones et al. 2021, Science 371, 1046"
+  },
   "schema": 1,
   "sortKey": 105,
   "spin": 0.97,

@@ -54,6 +54,15 @@
   "isGalacticCenter": true,
   "massSolar": 4300000.0,
   "name": "Sgr A*",
+  "observation": {
+    "distancePc": 8277.0,
+    "distanceRef": "GRAVITY Collaboration 2022, A&A 657, L12",
+    "massIndependentOfShadow": true,
+    "shadowMeasuredErrUas": 7.0,
+    "shadowMeasuredQuantity": "shadow",
+    "shadowMeasuredUas": 48.7,
+    "shadowRef": "EHT Collaboration 2022, ApJL 930, L17 (ring 51.8 +/- 2.3 uas)"
+  },
   "schema": 1,
   "sortKey": 10,
   "spin": 0.5,

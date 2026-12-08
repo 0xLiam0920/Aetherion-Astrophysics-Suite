@@ -29,6 +29,10 @@
   "isGalacticCenter": true,
   "massSolar": 886000000.0,
   "name": "3C 273",
+  "observation": {
+    "distanceRef": "NED spectroscopic redshift",
+    "redshift": 0.158339
+  },
   "schema": 1,
   "sortKey": 30,
   "spin": 0.9,

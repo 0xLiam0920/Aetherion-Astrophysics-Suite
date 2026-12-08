@@ -47,6 +47,10 @@
   "isGalacticCenter": true,
   "massSolar": 100000000000.0,
   "name": "Phoenix A",
+  "observation": {
+    "distanceRef": "McDonald et al. 2012, Nature 488, 349",
+    "redshift": 0.596
+  },
   "schema": 1,
   "sortKey": 130,
   "spin": 0.35,

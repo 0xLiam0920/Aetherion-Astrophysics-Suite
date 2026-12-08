@@ -32,6 +32,19 @@ struct BodyEntry {
     double massSolar    = 0.0;   // body mass [Msun]; 0 = unspecified (drives BlackHole true-scale horizon)
 };
 
+// Where the object is and what telescopes have measured. All optional. No
+// distancePc and no redshift means no predictions for that object.
+struct Observation {
+    double      distancePc = 0.0;          // direct distance [pc] (nearby objects); takes precedence
+    double      redshift   = 0.0;          // cosmological redshift (distant objects)
+    std::string distanceRef;
+    double      shadowMeasuredUas    = 0.0; // measured angular diameter [uas]; 0 = none
+    double      shadowMeasuredErrUas = 0.0; // 1-sigma uncertainty [uas]
+    std::string shadowMeasuredQuantity;     // "shadow" or "ring" (emission ring, slightly larger)
+    std::string shadowRef;
+    bool        massIndependentOfShadow = true; // false if the catalog mass came from the image itself (M87 for one)
+};
+
 struct Entry {
     int         schema = 1;
     std::string name;
@@ -44,6 +57,7 @@ struct Entry {
     bool        barycentric       = false;
     double      companionMassSolar = 0.0;
     std::vector<BodyEntry> bodies;
+    Observation    observation;
     nlohmann::json visual3d;          // passed through untouched
     nlohmann::json research2d;        // passed through untouched
     std::string sourceFile;           // diagnostics
@@ -78,6 +92,17 @@ inline Entry parseEntry(const nlohmann::json& j) {
         b.label        = jb.value("label", "");
         b.massSolar    = jb.value("massSolar", 0.0);
         e.bodies.push_back(std::move(b));
+    }
+    if (j.contains("observation")) {
+        const auto& o = j["observation"];
+        e.observation.distancePc             = o.value("distancePc", 0.0);
+        e.observation.redshift               = o.value("redshift", 0.0);
+        e.observation.distanceRef            = o.value("distanceRef", "");
+        e.observation.shadowMeasuredUas      = o.value("shadowMeasuredUas", 0.0);
+        e.observation.shadowMeasuredErrUas   = o.value("shadowMeasuredErrUas", 0.0);
+        e.observation.shadowMeasuredQuantity = o.value("shadowMeasuredQuantity", "");
+        e.observation.shadowRef              = o.value("shadowRef", "");
+        e.observation.massIndependentOfShadow = o.value("massIndependentOfShadow", true);
     }
     e.visual3d   = j.value("visual3d",   nlohmann::json::object());
     e.research2d = j.value("research2d", nlohmann::json::object());

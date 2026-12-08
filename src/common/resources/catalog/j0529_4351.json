@@ -35,6 +35,10 @@
   "isGalacticCenter": true,
   "massSolar": 17000000000.0,
   "name": "J0529-4351",
+  "observation": {
+    "distanceRef": "Wolf et al. 2024, Nature Astronomy 8, 520",
+    "redshift": 3.962
+  },
   "schema": 1,
   "sortKey": 40,
   "spin": 0.95,

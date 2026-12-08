@@ -4,6 +4,10 @@
   "learnMoreUrl": "https://en.wikipedia.org/wiki/Thorne%E2%80%93%C5%BBytkow_object",
   "massSolar": 1.4,
   "name": "HV 2112",
+  "observation": {
+    "distancePc": 62000.0,
+    "distanceRef": "SMC distance, Graczyk et al. 2020, ApJ 904, 13"
+  },
   "schema": 1,
   "sortKey": 150,
   "spin": 0.0,

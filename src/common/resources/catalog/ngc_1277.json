@@ -29,6 +29,10 @@
   "isGalacticCenter": true,
   "massSolar": 4900000000.0,
   "name": "NGC 1277",
+  "observation": {
+    "distanceRef": "NED (Perseus cluster member)",
+    "redshift": 0.0169
+  },
   "schema": 1,
   "sortKey": 110,
   "spin": 0.65,

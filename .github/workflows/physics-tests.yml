@@ -6,6 +6,8 @@ name: physics-tests
 # for the accretion-disk colour physics), so it builds without Qt, SFML,
 # OpenGL, or any GUI dependency at all. That's what keeps this job fast and
 # reliable, since there's nothing heavy for it to install or link against.
+# The second job (physics-full-build) does the full CMake build so the glm/json
+# tests aren't skipped.
 # The shader tests also read src/3D/*.frag and bh3d_physics.glsl as plain text, so the
 # job must run from the repository root (the default checkout directory).
 
@@ -38,3 +40,58 @@ jobs:
       - name: Run physics regression tests
         shell: bash
         run: ./physics-regression-tests
+
+  # The job above compiles the test file with a bare compiler, so the blocks that
+  # need glm + nlohmann/json (catalog round trip, auto-ISCO, orbit precession,
+  # catalog shadows) get compiled out. This one does the real CMake build so
+  # they actually run. AETHERION_REQUIRE_CATALOG makes the binary fail if they
+  # still got skipped for some reason.
+  physics-full-build:
+    name: full build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # Ubuntu's libsfml-dev is 2.6 and the project needs SFML 3, so SFML is built below
+          sudo apt-get install -y cmake ninja-build qt6-base-dev libqt6charts6-dev \
+            libglm-dev libglew-dev nlohmann-json3-dev libgl-dev libglu1-mesa-dev \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev libudev-dev \
+            libfreetype-dev libxkbcommon-dev
+
+      - name: Build SFML 3 (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          git clone --depth 1 --branch 3.0.0 https://github.com/SFML/SFML.git "$RUNNER_TEMP/sfml"
+          cmake -S "$RUNNER_TEMP/sfml" -B "$RUNNER_TEMP/sfml/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DSFML_BUILD_AUDIO=OFF -DSFML_BUILD_NETWORK=OFF \
+            -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_DOC=OFF
+          sudo cmake --install "$RUNNER_TEMP/sfml/build"
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja qt sfml glm glew nlohmann-json
+
+      - name: Configure
+        run: |
+          # CMake's SFML 3 lookup needs this when SFML lands in /usr/local on Linux
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="/usr/local;$(brew --prefix qt 2>/dev/null || true)"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run ctest
+        env:
+          AETHERION_REQUIRE_CATALOG: "1"
+        run: ctest --test-dir build --output-on-failure -V

@@ -19,6 +19,10 @@
   "isGalacticCenter": false,
   "massSolar": 9.0,
   "name": "V404 Cygni",
+  "observation": {
+    "distancePc": 2390.0,
+    "distanceRef": "Miller-Jones et al. 2009, ApJL 706, L230"
+  },
   "schema": 1,
   "sortKey": 80,
   "spin": 0.5,
