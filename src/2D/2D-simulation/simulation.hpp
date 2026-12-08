@@ -2274,7 +2274,6 @@ public:
         // pull the mass from the live metric instead of the preset table. custom
         // BHs have no preset (M_BH came out as 0 before) and a merger remnant
         // isn't the same mass as whatever preset it started from.
-        // FIXME: double check this after a merger, haven't tried it much
         meta.M_geom_m = bh.metric.M;
         meta.M_BH     = bh.metric.M / units::solarMassToGeomMeters(1.0);
         meta.c_s     = Schwarzschild::soundSpeedFromTemp(gasTemperatureK);
