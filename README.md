@@ -91,6 +91,10 @@ provenance record (`schema_version: 1`) will be appended (NOTE: UNTESTED ON LINU
 | Binary | Companion `<filename>.bin.provenance.json`. The binary payload isn't touched |
 | PNG | Companion `<filename>.png.provenance.json`. PNG pixels aren't touched |
 
+UPDATED: DEC 14 2026
+The FITS `DATE` card uses UTC `YYYY-MM-DDTHH:MM:SS` without a timezone suffix.
+JSON `exported_at_utc` retains its ISO 8601 `Z` suffix.
+
 ***FOR CONTRIBUTORS***: Please bundle ALL binary/PNG sidecars with their payloads when copying or sharing exports. Binary records are meant for byte order and row count, with the layout itself being a native-endian `uint64` count followed by
 the following rows: orbit `(float64 x, y)`, conservation `(float64 time, drift)`, precession
 `(float64 radians)`, or deflection `(float64 impact, radians, degrees; uint8 captured)`.

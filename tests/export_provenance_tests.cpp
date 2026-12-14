@@ -207,6 +207,15 @@ void testTableExports(const std::string& dir) {
         require(metadata.at("data").at("dataset") == name, "FITS dataset identity incorrect");
         const size_t primaryEnd = headerEnd(bytes, 0);
         require(primaryEnd > 2880, "fixture did not exercise a multi-block primary HDU");
+        const size_t dateOffset = bytes.find("DATE    = ");
+        require(dateOffset < primaryEnd && dateOffset % 80 == 0, "WARNING: FITS DATE card missing");
+        const auto dateCard = bytes.substr(dateOffset, 80);
+        std::smatch dateMatch;
+        require(std::regex_search(dateCard, dateMatch,
+                    std::regex(R"(^DATE    = '(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})')")),
+                "FITS DATE must omit the UTC timezone suffix");
+        require(dateMatch[1].str() + "Z" == metadata.at("exported_at_utc").get<std::string>(),
+                "WARNING: FITS DATE differs from the unchanged JSON UTC timestamp");
         int rows = -1;
         const auto offset = data_import::fitsDataOffset(QString::fromStdString(path), &rows);
         require(offset == static_cast<qint64>(headerEnd(bytes, primaryEnd)) && rows == count,

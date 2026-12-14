@@ -178,7 +178,7 @@ target_compile_definitions(blackhole-sim PRIVATE
     AETHERION_QT_HOST
 )
 
-# README: To any contributor, you MUST update this every time you make a commit that changes the build provenance. This will be written when I get a minute
+# Regenerated on every build; nothing to update by hand.
 find_package(Git QUIET)
 add_custom_target(aetherion-build-provenance
     COMMAND ${CMAKE_COMMAND}

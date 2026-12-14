@@ -181,7 +181,10 @@ static int writePrimaryHDU(std::ofstream& f, const SimulationMetadata& meta,
     writeCard(f, keyVal("APPVER", std::string(AETHERION_VERSION))); n++;
     writeCard(f, keyVal("GITREV", std::string(AETHERION_GIT_REVISION))); n++;
     writeCard(f, keyVal("GITSTATE", std::string(AETHERION_GIT_STATE))); n++;
-    writeCard(f, keyVal("DATE", meta.provenance.exportedAtUtc, "UTC export time")); n++;
+        // FITS DATE is UTC without a suffix; JSON keeps the original timestamp.
+    std::string fitsDate = meta.provenance.exportedAtUtc;
+    if (fitsDate.ends_with('Z')) fitsDate.pop_back();
+    writeCard(f, keyVal("DATE", fitsDate, "UTC export time")); n++;
     writeCard(f, keyVal("LONGSTRN", std::string("OGIP 1.0"))); n++;
     n += writeLongString(f, "PROVJSON", json);
     // note: these are just technical analogies. The actual FITS header cards are not strictly bound to the JSON structure; 
