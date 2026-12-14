@@ -1,3 +1,5 @@
+# Author: Liam (0xLiam0920)
+# Description: GitHub Actions workflow for running physics regression tests and full build tests.
 name: physics-tests
 
 # Runs the physics regression suite on every push and pull request.
@@ -78,6 +80,10 @@ jobs:
             -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_DOC=OFF
           cmake --build "$RUNNER_TEMP/sfml/build" --parallel
           sudo cmake --install "$RUNNER_TEMP/sfml/build"
+          # Refresh the loader cache for the new /usr/local/lib libs. The test binaries'
+          # RUNPATH only covers their direct deps, so without this libsfml-graphics
+          # can't find libsfml-window.so.3.0 at runtime.
+          sudo ldconfig
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'

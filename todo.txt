@@ -1,0 +1,4 @@
+# a temp todo file for whatever I feel like dumping in here; this is just living proof of my brain at work i guess 
+TODO:
+- Streamline documentation, commented headers, and top-of-the-file comments into one format, cause im running several here
+- Review and possibly refactor GitHub Actions workflows for consistency and efficiency
