@@ -119,7 +119,7 @@ namespace ui {
 
         ImGui::SetCursorPosX(10);
         ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.30f, 1.0f),
-            u8"● %s", state.statusText.c_str());
+            "\xE2\x97\x8F %s", state.statusText.c_str());
 
         ImGui::SameLine(150);
         ImGui::TextDisabled(state.sessionState == 1

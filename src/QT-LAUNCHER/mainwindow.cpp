@@ -6,6 +6,7 @@
 #include "keybindbuttonwidget.h"
 #include "custom_bh_dialog.h"
 #include "bh_preview_widget.h"
+#include "data_import.hpp"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFrame>
@@ -1537,49 +1538,8 @@ QWidget* MainWindow::createDataAnalysisPage()
         }
     };
 
-    // ── CSV parser (returns rows of doubles, skips header) ──────────────────
-    auto parseCSV = [](const QString &path) {
-        QVector<QVector<double>> rows;
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return rows;
-        QTextStream in(&f);
-        bool firstLine = true;
-        while (!in.atEnd()) {
-            const QString line = in.readLine().trimmed();
-            if (firstLine) { firstLine = false; continue; }
-            if (line.isEmpty()) continue;
-            const QStringList parts = line.split(',');
-            QVector<double> row;
-            for (const QString &p : parts) {
-                bool ok;
-                double v = p.trimmed().toDouble(&ok);
-                if (ok) row.append(v);
-            }
-            if (!row.isEmpty()) rows.append(row);
-        }
-        return rows;
-    };
-
-    // ── FITS binary table header parser ──────────────────────────────────────
-    // Skips the mandatory 1-block primary HDU, reads NAXIS2 from the BINTABLE
-    // header, and returns the byte offset where the data rows begin.
-    auto fitsDataOffset = [](const QString &path, int *nRows) -> qint64 {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) return -1;
-        if (!f.seek(2880)) return -1;   // primary HDU is always exactly 1 block
-        int cards = 0;
-        *nRows = 0;
-        while (true) {
-            char card[80];
-            if (f.read(card, 80) != 80) return -1;
-            ++cards;
-            const QString key = QString::fromLatin1(card, 8).trimmed();
-            if (key == "NAXIS2") *nRows = QString::fromLatin1(card + 10, 20).trimmed().toInt();
-            if (key == "END")    break;
-        }
-        qint64 hdrBlocks = ((qint64)cards * 80 + 2879) / 2880;
-        return 2880 + hdrBlocks * 2880;
-    };
+    const auto parseCSV = data_import::parseCSV;
+    const auto fitsDataOffset = data_import::fitsDataOffset;
 
     // ── Per-type multi-format parsers (CSV → FITS → binary priority) ─────────
     // All return QVector<QVector<double>> with the same column layout as the CSV.

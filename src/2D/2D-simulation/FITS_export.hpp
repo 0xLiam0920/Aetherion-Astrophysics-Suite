@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdint>
 #include "research_data.hpp"
+#include "../../common/core/export_provenance.hpp"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -118,6 +119,30 @@ static std::string keyVal(const std::string& key, double val, const std::string&
     return result;
 }
 
+/*-------------------OGIP JSON string retainment-----------------------*/
+// all OGIP long strings are written in chunks using the CONTINUE convention.
+static int writeLongString(std::ofstream& f, const std::string& key, const std::string& value) {
+    int cards = 0;
+    size_t pos = 0;
+    do {
+        std::string chunk;
+        while (pos < value.size()) {
+            const char c = value[pos];
+            const size_t width = c == '\'' ? 2 : 1;
+            if (chunk.size() + width > 67) break;
+            chunk += c;
+            if (c == '\'') chunk += c;
+            ++pos;
+        }
+        const bool more = pos < value.size();
+        std::string prefix = cards == 0 ? key + std::string(8 - key.size(), ' ') + "= '"
+                                       : "CONTINUE  '";
+        writeCard(f, prefix + chunk + (more ? "&'" : "'"));
+        ++cards;
+    } while (pos < value.size());
+    return cards;
+}
+
 /*--------- Simulation metadata baked into PRIMARY HDU ---------*/
 // Research-grade FITS files need the simulation parameters that produced
 // the data attached to the primary HDU header so downstream analysis tools
@@ -128,16 +153,39 @@ struct SimulationMetadata {
     double c_s       = 0.0;   // sound speed [units of c]
     double r_Bondi   = 0.0;   // Bondi radius [units of M = r_g/2 ; equivalently the value reported by Schwarzschild::bondiRadius / M]
     double beta      = 0.0;   // dimensionless v/c of the exported body (orbital velocity)
-    bool   valid     = false; // when false, only the standard SIMPLE/BITPIX/NAXIS/EXTEND cards are written
+    bool   valid     = false; // pysicality is optional, but provenance is always recorded no matter what.
+    provenance::Record provenance;
 };
 
 /*--------- Primary HDU (mandatory empty image for pure-table FITS) ---------*/
-static int writePrimaryHDU(std::ofstream& f, const SimulationMetadata& meta = {}) {
+static int writePrimaryHDU(std::ofstream& f, const SimulationMetadata& meta,
+                           const std::string& dataset, const provenance::Json& columnUnits) {
+    auto doc = provenance::document(meta.provenance, "FITS", dataset, columnUnits);
+    if (meta.valid) {
+        doc["parameters"]["fits_physical_context"] = {
+            {"mass_solar", meta.M_BH}, {"M_geom_m", meta.M_geom_m},
+            {"sound_speed_c", meta.c_s}, {"bondi_radius_M", meta.r_Bondi},
+            {"orbital_velocity_c", meta.beta}
+        };
+    }
+    std::string json;
+    if (!provenance::serialize(doc, json)) return -1;
+
     int n = 0;
     writeCard(f, "SIMPLE  =                    T / Aetherion Astrophysics Suite"); n++;
     writeCard(f, "BITPIX  =                    8"); n++;
     writeCard(f, "NAXIS   =                    0"); n++;
     writeCard(f, "EXTEND  =                    T"); n++;
+    writeCard(f, keyVal("PROVVER", 1, "Aetherion provenance schema")); n++;
+    writeCard(f, keyVal("CREATOR", std::string("Aetherion"))); n++;
+    writeCard(f, keyVal("APPVER", std::string(AETHERION_VERSION))); n++;
+    writeCard(f, keyVal("GITREV", std::string(AETHERION_GIT_REVISION))); n++;
+    writeCard(f, keyVal("GITSTATE", std::string(AETHERION_GIT_STATE))); n++;
+    writeCard(f, keyVal("DATE", meta.provenance.exportedAtUtc, "UTC export time")); n++;
+    writeCard(f, keyVal("LONGSTRN", std::string("OGIP 1.0"))); n++;
+    n += writeLongString(f, "PROVJSON", json);
+    // note: these are just technical analogies. The actual FITS header cards are not strictly bound to the JSON structure; 
+    // they serve as just another readable rep of provenance data.
 
     // Bake simulation parameters into the primary header (HIERARCH-style
     // 8-char keys keep the standard FITS card layout). These are the four
@@ -243,9 +291,11 @@ inline bool exportOrbitData(
     const SimulationMetadata& meta = {})
 {
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "orbit",
+            {{"WORLD_X", "m"}, {"WORLD_Y", "m"}, {"RADIUS", "m"}, {"PHI", "rad"}}) < 0)
+        return false;
 
     int nRows = (int)trail.size();
     // 4 doubles per row = 32 bytes
@@ -265,7 +315,7 @@ inline bool exportOrbitData(
                 }
             }
         });
-    return true;
+    return provenance::finish(f, filename);
 }
 
 inline bool exportDeflectionTable(
@@ -274,9 +324,12 @@ inline bool exportDeflectionTable(
     const SimulationMetadata& meta = {})
 {
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "deflection",
+            {{"IMPACT_B", "m"}, {"DEFL_RAD", "rad"}, {"DEFL_DEG", "deg"},
+             {"CAPTURED", "boolean"}}) < 0)
+        return false;
 
     int nRows = (int)table.size();
     // 3 doubles + 1 int32 = 28 bytes per row
@@ -297,7 +350,7 @@ inline bool exportDeflectionTable(
                 out.write(reinterpret_cast<char*>(&cap), 4);
             }
         });
-    return true;
+    return provenance::finish(f, filename);
 }
 
 inline bool exportConservationHistory(
@@ -306,9 +359,11 @@ inline bool exportConservationHistory(
     const SimulationMetadata& meta = {})
 {
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "conservation",
+            {{"PROPER_TIME", "m (c*tau)"}, {"ENERGY_DRIFT", "dimensionless"}}) < 0)
+        return false;
 
     int nRows = (int)tracker.driftHistory.size();
     // 2 doubles = 16 bytes
@@ -327,7 +382,7 @@ inline bool exportConservationHistory(
         },
         {"PROPER_TIME is c*tau in metres (G=c=1), divide by c for seconds.",
                  "ENERGY_DRIFT = (E-E0)/E0, signed and dimensionless."});
-    return true;
+    return provenance::finish(f, filename);
 }
 
 inline bool exportPrecessionData( // ok so this is just the same as the above but with different columns. I could probably templatize this whole thing but... do I really want to?
@@ -336,9 +391,12 @@ inline bool exportPrecessionData( // ok so this is just the same as the above bu
     const SimulationMetadata& meta = {})
 {
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta); // writes the MPHDU with the standard header cards. This is not the function you're looking for.
+    if (writePrimaryHDU(f, meta, "precession",
+            {{"ORBIT_NUM", "dimensionless"}, {"PERIAPSIS_PHI", "rad"},
+             {"PRECESS_RAD", "rad"}, {"PRECESS_DEG", "deg"}}) < 0)
+        return false;
 
     int nRows = (int)tracker.precessionPerOrbit.size(); // number of orbits tracked, which determines the number of rows in the table. This is just the size of the precessionPerOrbit vector, which should have one entry per orbit completed.
     // 1 int32 + 3 doubles = 28 bytes
@@ -361,7 +419,7 @@ inline bool exportPrecessionData( // ok so this is just the same as the above bu
                 out.write(reinterpret_cast<char*>(&pd),  8);
             }
         });
-    return true;
+    return provenance::finish(f, filename);
 }
 
 /*--------- Bondi-Hoyle accretion history (Ṁ_Bondi, Ṁ_BHL, L_bol) ---------*/
@@ -371,9 +429,12 @@ inline bool exportAccretionHistory(
     const SimulationMetadata& meta = {})
 {
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS"); // "this is not the file you are looking for" 
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "accretion",
+            {{"TIME", "M (GM/c^3)"}, {"MDOT_BND", "kg/s"}, {"MDOT_BHL", "kg/s"},
+             {"L_BOL", "W"}}) < 0)
+        return false;
 
     int nRows = (int)tracker.history.size();
     // 4 doubles = 32 bytes per row: TIME [M], MDOT_BND [kg/s], MDOT_BHL [kg/s], L_BOL [W]
@@ -396,7 +457,7 @@ inline bool exportAccretionHistory(
         },
         {"TIME is in units of M, no FITS unit for that. Seconds = TIME * M_GEOM / c",
                  "(M_GEOM lives in the primary header)"});
-    return true;
+    return provenance::finish(f, filename);
 }
 
 /*--------- Gas radial profile snapshot (Bondi-limit ρ, v_rad, c_s vs r) ---------*/
@@ -405,11 +466,13 @@ inline bool exportGasRadialProfile(
     const GasRadialProfile& prof,
     const SimulationMetadata& meta = {})
 {
-    if (!prof.valid) return false;
+    if (!prof.valid) return provenance::fail(filename, "gas profile is not valid");
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "gas_profile",
+            {{"R", "M (GM/c^2)"}, {"RHO", "kg/m3"}, {"V_RAD", "m/s"}, {"C_S", "m/s"}}) < 0)
+        return false;
 
     int nRows = (int)GasRadialProfile::N_SAMPLES;
     // 4 doubles = 32 bytes per row: R [M], RHO [kg/m^3], V_RAD [m/s], C_S [m/s]
@@ -432,7 +495,7 @@ inline bool exportGasRadialProfile(
         },
         {"R is in units of M, no FITS unit for that. Metres = R * M_GEOM",
                  "(M_GEOM lives in the primary header)"});
-    return true;
+    return provenance::finish(f, filename);
 }
 
 /*--------- Spectral energy distribution snapshot (multi-color disk) ---------*/
@@ -441,11 +504,13 @@ inline bool exportSED(
     const SEDSnapshot& sed,
     const SimulationMetadata& meta = {})
 {
-    if (!sed.valid) return false;
+    if (!sed.valid) return provenance::fail(filename, "SED snapshot is not valid");
     std::ofstream f(filename, std::ios::binary);
-    if (!f) return false;
+    if (!f) return provenance::fail(filename, "could not open FITS");
 
-    writePrimaryHDU(f, meta);
+    if (writePrimaryHDU(f, meta, "sed",
+            {{"NU", "Hz"}, {"LNU", "W/Hz"}, {"NU_LNU", "W"}}) < 0)
+        return false;
 
     int nRows = (int)SEDSnapshot::N_FREQ;
     // 3 doubles = 24 bytes per row: NU [Hz], LNU [W/Hz], NU_LNU [W]
@@ -464,7 +529,7 @@ inline bool exportSED(
                 out.write(reinterpret_cast<char*>(&nL),  8);
             }
         });
-    return true;
+    return provenance::finish(f, filename);
 }
 
 } // namespace FITSExport

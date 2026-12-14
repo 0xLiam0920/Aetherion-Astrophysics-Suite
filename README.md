@@ -73,6 +73,47 @@ The goal is reproducible results without having to handle inputs and test output
 
 ---
 
+## Export provenance (NEW AS OF DEC 13 2026, F1 of roadmap V1)
+
+For every CSV, FITS, orbinary data, and 3D PNG capture export, a versioned
+provenance record (`schema_version: 1`) will be appended (NOTE: UNTESTED ON LINUX):
+
+- Application version, Git commit and clean/dirty source state, compiler and build configuration.
+- UTC export timestamp, 2D/3D source, scenario/profile, and dataset identity.
+- Live simulation parameters, selected-body state, numerical settings and units.
+- For PNG captures: camera, rendered scene, scientific/cinematic mode, ray-step
+  budget, sample count, image dimensions and display settings.
+
+| Format | Where to find the record |
+| --- | --- |
+| CSV | First line: `# AETHERION_PROVENANCE <JSON>`. data will follow |
+| FITS | Primary-header `PROVJSON`, using the OGIP `CONTINUE` long-string convention. `APPVER`, `GITREV`, `GITSTATE`, `DATE` and `PROVVER` also provide a short summary. |
+| Binary | Companion `<filename>.bin.provenance.json`. The binary payload isn't touched |
+| PNG | Companion `<filename>.png.provenance.json`. PNG pixels aren't touched |
+
+***FOR CONTRIBUTORS***: Please bundle ALL binary/PNG sidecars with their payloads when copying or sharing exports. Binary records are meant for byte order and row count, with the layout itself being a native-endian `uint64` count followed by
+the following rows: orbit `(float64 x, y)`, conservation `(float64 time, drift)`, precession
+`(float64 radians)`, or deflection `(float64 impact, radians, degrees; uint8 captured)`.
+
+External CSV readers must/will skip `#` comments like
+`pandas.read_csv("orbit_data.csv", comment="#")`. Astrophy reads the FITS
+record using `json.loads(hdus[0].header["PROVJSON"])`. FITS primary headers can now
+span multiple 2880-byte blocks; do not assume the first table starts at byte 2880.
+The in-app reader supports both new exports and older metadata-free CSV/FITS files.
+
+Build identity is refreshed at each CMake build. Source archives without Git, or
+direct compiler invocations without build definitions, explicitly report
+unavailable identity fields as `unknown`. Low-level export helpers called without
+simulation context mark `context_available: false` instead of inventing parameters.
+
+IMPORTANT DISCLAIMER!: Provenance is meant to be used as a live snapshot, **not a replay checkpoint**. Any attempts at edits, preserved frame timings, emitter RNG state, GPU state resolution, and any/all external textures are NOT saved here. 
+The existing resource budgets for
+replay are still set. Any and all export and/or sidecar failures are logged; incomplete outputs are not used until an export succeeds.
+
+
+
+---
+
 ## Installation
 
 ### macOS (Homebrew)
@@ -197,11 +238,11 @@ generator, and deploys the required Qt/SFML runtime DLLs plus the
 > menu, or dot-source `Launch-VsDevShell.ps1 -Arch amd64` from a regular
 > PowerShell first.
 
-### Physics regression tests
+### Physics and export regression tests
 
 ```bash
 cd build
-ctest --output-on-failure -R physics-regression
+ctest --output-on-failure -R 'physics-regression|export-provenance'
 ```
 
 ---

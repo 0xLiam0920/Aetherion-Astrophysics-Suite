@@ -175,8 +175,31 @@ target_link_libraries(blackhole-sim PRIVATE
 # == Application version (must match the GitHub release tag, without 'v') ==
 set(AETHERION_VERSION "0.2.3")
 target_compile_definitions(blackhole-sim PRIVATE
-    AETHERION_VERSION="${AETHERION_VERSION}"
     AETHERION_QT_HOST
+)
+
+# README: To any contributor, you MUST update this every time you make a commit that changes the build provenance. This will be written when I get a minute
+find_package(Git QUIET)
+add_custom_target(aetherion-build-provenance
+    COMMAND ${CMAKE_COMMAND}
+            "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+            "-DOUTPUT_FILE=${CMAKE_BINARY_DIR}/generated/aetherion_build_provenance.hpp"
+            -P "${CMAKE_SOURCE_DIR}/scripts/write_build_provenance.cmake"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/aetherion_build_provenance.hpp"
+    VERBATIM
+)
+add_library(aetherion_provenance INTERFACE)
+add_dependencies(aetherion_provenance aetherion-build-provenance)
+target_include_directories(aetherion_provenance INTERFACE
+    "${CMAKE_BINARY_DIR}/generated"
+    "${CMAKE_SOURCE_DIR}/external/json"
+)
+target_compile_definitions(aetherion_provenance INTERFACE
+    AETHERION_HAVE_BUILD_PROVENANCE
+    AETHERION_VERSION="${AETHERION_VERSION}"
+    AETHERION_BUILD_CONFIG="$<CONFIG>"
+    AETHERION_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
 )
 
 # GLEW for non-Apple platforms, because MacOS mainly uses their own proprietary framework for OpenGL.
@@ -493,9 +516,9 @@ target_include_directories(physics-regression-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/json
 )
 
-# Enable the JSON-catalog round-trip test when glm is available (it needs
-# config.hpp). The test header-guards itself on <glm/glm.hpp> + <nlohmann/json.hpp>
-# so the lightweight CI compile (no glm) simply skips it.
+# Enable the JSON-catalog round-trip test when glm is available (config.hpp is a requirement). 
+# The test header-guards itself on <glm/glm.hpp> + <nlohmann/json.hpp>
+# so a LW (lightweight) build skips it
 if(glm_FOUND)
     target_link_libraries(physics-regression-tests PRIVATE glm::glm)
 elseif(DEFINED GLM_INCLUDE_DIRS)
@@ -509,5 +532,26 @@ add_test(
     NAME physics-regression
     COMMAND physics-regression-tests
 )
+## quick rant: you know what I never understood about cmake? Why do they always have to make everything so verbose? Like isn't there 
+## a simpler way to express dependencies and include directories without writing the declaration of independence every single file? 
+
+## ------ rant over ------ ##
+add_executable(export-provenance-tests tests/export_provenance_tests.cpp)
+set_target_properties(export-provenance-tests PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_include_directories(export-provenance-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(export-provenance-tests PRIVATE Qt6::Core SFML::Graphics)
+if(glm_FOUND)
+    target_link_libraries(export-provenance-tests PRIVATE glm::glm)
+else()
+    target_include_directories(export-provenance-tests PRIVATE ${GLM_INCLUDE_DIRS})
+endif()
+add_test(NAME export-provenance COMMAND export-provenance-tests)
+
+foreach(_target blackhole-sim blackhole-2D blackhole-3D physics-regression-tests export-provenance-tests)
+    target_link_libraries(${_target} PRIVATE aetherion_provenance)
+endforeach()
 
 

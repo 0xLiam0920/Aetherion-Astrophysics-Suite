@@ -98,6 +98,8 @@ struct OrbitingBody {
     NumericalErrorTracker  errorTracker;
 
     // Orbit trail
+    static constexpr double MAX_PROPER_STEP_M = 0.05;
+    static constexpr int MAX_SUBSTEPS = 4000;
     static constexpr size_t MAX_TRAIL = 3000;
     std::deque<std::pair<double,double>> trail;
     int trailCounter = 0;
@@ -239,9 +241,9 @@ struct OrbitingBody {
         // the 0.05*M step limit was found by trial and error, any larger and energy starts drifting
         // noticeably near the horizon. any smaller and we're burning CPU for no benefit at large r.
         // Equation here is derived from dtau_total / nsteps, whereas the 0.05*M limit applies to the actual.
-        double maxStep = 0.05 * bh.M;
+        double maxStep = MAX_PROPER_STEP_M * bh.M;
         int nSteps = std::max(1, static_cast<int>(std::abs(dtau_total) / maxStep) + 1);
-        nSteps = std::min(nSteps, 4000);  // safety cap, if we ever hit 4000 something is very wrong and we'd rather be slightly inaccurate than freeze the frame
+        nSteps = std::min(nSteps, MAX_SUBSTEPS);  // safety cap, if we ever hit 4000 something is very wrong and we'd rather be slightly inaccurate than freeze the frame
         double h = dtau_total / nSteps;
 
         TimelikeState state = { r, phi, vr };

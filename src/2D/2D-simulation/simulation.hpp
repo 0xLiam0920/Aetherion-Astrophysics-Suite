@@ -5,6 +5,7 @@
 #include "research_data.hpp"
 #include "csv_export.hpp"
 #include "FITS_export.hpp"
+#include "binary_export.hpp"
 #include "../2D-utils/presets_2d.hpp"
 #include "../2D-physics/geodesic.hpp"
 #include "../2D-physics/kerr.hpp"
@@ -69,6 +70,7 @@ public:
     double                     gasDensity_kgm3 = 1.7e-19;
     // Running simulation time in geometric units of M; advanced in update(dt).
     double                     simTime_M       = 0.0;
+    double                     lastUpdateDt_s  = 0.0;
     // Bondi-Hoyle-Lyttleton accretion + bolometric luminosity time series.
     BondiAccretionTracker      accretion;
     // Snapshot diagnostics rebuilt on export: analytic gas radial profile and
@@ -209,6 +211,7 @@ public:
     }
 
     void update(double dt) {
+        lastUpdateDt_s = dt;
         // Scale simulation time with M so animations run at similar visual
         // speed regardless of BH mass.  For the default M=1 case, dtSim=dt.
         // dt * M is the correct normalization: orbital period ∝ M, so this
@@ -433,7 +436,7 @@ public:
                     double b = b_crit * (1.0 + sign * eps);
                     Photon p;
                     p.impactParameter = b;
-                    p.computePath(bh.metric, params.rMaxIntegrate, 0.001); // finer angular step near b_crit
+                    p.computePath(bh.metric, params.rMaxIntegrate, Photon::REFINED_DPHI); // finer angular step near b_crit
                     photons.push_back(std::move(p));
                 }
             }
@@ -1385,7 +1388,7 @@ public:
 
             Photon p;
             p.impactParameter = b;
-            p.computePath(bh.metric, params.rMaxIntegrate, 0.001);
+            p.computePath(bh.metric, params.rMaxIntegrate, Photon::REFINED_DPHI);
 
             PhotonSphereTestResult res;
             res.impactParameter = b;
@@ -2196,7 +2199,10 @@ public:
         std::string dir = platformUserDataDir() + "/exports/" + safeName + "/";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        if (ec) return "";   // Signal failure to callers
+        if (ec) {
+            provenance::fail(dir, ec.message());
+            return "";
+        }
         return dir;
     }
 
@@ -2207,13 +2213,16 @@ public:
         if (base.empty()) return "";
 
         std::string subdir = "body_" + std::to_string(selectedBodyIdx);
-        if (selectedBodyIdx < (int)bodies.size() && !bodies[selectedBodyIdx].label.empty())
+        if (selectedBodyIdx >= 0 && selectedBodyIdx < (int)bodies.size() && !bodies[selectedBodyIdx].label.empty()) // this ensures we only append a label if the selected body has a non-empty label
             subdir += "_" + sanitizeName(bodies[selectedBodyIdx].label);
 
         std::string dir = base + subdir + "/";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        if (ec) return "";
+        if (ec) {
+            provenance::fail(dir, ec.message());
+            return "";
+        }
         return dir;
     }
 
@@ -2228,33 +2237,117 @@ public:
             return "~" + path.substr(std::strlen(home));
         return path;
     }
+/*-------------------------- Provenance export function --------------------------*/
+    provenance::Record exportProvenance() const {
+        provenance::Record record;
+        record.source = "2D";
+        switch (activeScenario) {
+            case ResearchScenario::None:             record.scenario = "None"; break;
+            case ResearchScenario::ISCOTest:         record.scenario = "ISCOTest"; break;
+            case ResearchScenario::PhotonSphereTest: record.scenario = "PhotonSphereTest"; break;
+            case ResearchScenario::RadialInfall:     record.scenario = "RadialInfall"; break;
+            case ResearchScenario::TidalDisruption:  record.scenario = "TidalDisruption"; break;
+            case ResearchScenario::PulsarOrbital:    record.scenario = "PulsarOrbital"; break;
+        }
+        /*------------ Recorded parameters ------------*/ 
+        record.parameters = {
+            {"workspace", exportName},
+            {"preset_index", activePresetIdx},
+            {"preset_name", activePresetIdx >= 0 && activePresetIdx < NUM_BH2D_PRESETS
+                                ? provenance::Json(BH2D_PRESETS[activePresetIdx].name)
+                                : provenance::Json(nullptr)},
+            {"metric", "Schwarzschild"},
+            {"mass_solar", bh.metric.M / units::solarMassToGeomMeters(1.0)},
+            {"M_geom_m", bh.metric.M},
+            {"gas_temperature_K", gasTemperatureK},
+            {"gas_density_kg_m3", gasDensity_kgm3},
+            {"accretion_model_mass_solar", currentMassSolar()},
+            {"simulation_time_M", simTime_M},
+            {"time_scale", params.timeScale},
+            {"num_rays", params.numRays},
+            {"pixels_per_m", params.pixelsPerM},
+            {"high_resolution_lensing", params.highResLensing},
+            {"kerr_overlay_enabled", kerrOverlayEnabled},
+            {"kerr_overlay_spin", kerrSpin},
+            {"disk_emitter_enabled", diskEmitterEnabled},
+            {"disk_emitter_interval_s", diskEmitterInterval},
+            {"disk_emitter_rays", diskEmitterRays},
+            {"merger_active", merger.active},
+            {"merger_completed", merger.completed},
+            {"selected_body", nullptr}
+        };
+        /*------------ Selected body/bodies ------------*/ 
+        if (selectedBodyIdx >= 0 && selectedBodyIdx < static_cast<int>(bodies.size())) {
+            const auto& body = bodies[selectedBodyIdx];
+            record.parameters["selected_body"] = {
+                {"index", selectedBodyIdx}, {"label", body.label},
+                {"scenario_id", static_cast<int>(body.scenarioTag)},
+                {"nominal_a_m", body.nominalA}, {"nominal_eccentricity", body.nominalEcc},
+                {"radius_m", body.r}, {"phi_rad", body.phi}, {"radial_proper_velocity_c", body.vr},
+                {"specific_energy", body.E}, {"specific_angular_momentum_m", body.L},
+                {"proper_time_m", body.measurement.properTime},
+                {"coordinate_time_m", body.measurement.coordinateTime},
+                {"orbital_velocity_c", body.measurement.orbitalVelocity},
+                {"captured", body.captured}, {"ejected", body.ejected}
+            };
+        }
+        /*------------ Recorded numerical quantities ------------*/ 
+        record.numerics = {
+            {"body_integrator", "Cash-Karp RKF45 with fixed proper-time subdivisions"},
+            {"body_max_proper_step_M", OrbitingBody::MAX_PROPER_STEP_M},
+            {"body_substep_cap", OrbitingBody::MAX_SUBSTEPS},
+            {"last_frame_dt_s", lastUpdateDt_s},
+            {"coordinate_step_rule", "frame_dt_s * M_geom_m * time_scale"},
+            {"photon_integrator", "RK4 in phi"},
+            {"photon_default_dphi_rad", Photon::DEFAULT_DPHI},
+            {"photon_refined_dphi_rad", Photon::REFINED_DPHI},
+            {"photon_cutoff_m", std::max(params.rMaxIntegrate, Photon::MIN_PATH_CUTOFF_M * bh.metric.M)},
+            {"photon_step_cap", Photon::PATH_MAX_STEPS},
+            {"photon_wall_budget_ms", Photon::PATH_TIME_BUDGET.count()},
+            {"orbit_trail_capacity", OrbitingBody::MAX_TRAIL},
+            {"history", "Live snapshot only; previous inputs, frame steps and emitter RNG state are not recorded"}
+        };
+        /*------------ Recorded units ------------*/ 
+        record.units = { 
+            {"geometry", "G=c=1; lengths and c*time in metres"},
+            {"M_geom_m", bh.metric.M},
+            {"seconds_per_M", bh.metric.M / units::c_SI},
+            {"angles", "rad unless column specifies deg"},
+            {"mass", "solar masses"}
+        };
+        return record;
+    }
 
-    /*--------- CSV export ---------*/
+    /*-------------------------- CSV exporting --------------------------*/
     std::string exportAllCSV() const {
         std::string msg;
         std::string displayDir;
+        const auto metadata = exportProvenance();
 
-        if (!bodies.empty() && selectedBodyIdx < (int)bodies.size()) {
+        if (selectedBodyIdx >= 0 && selectedBodyIdx < (int)bodies.size()) {
             if (bodies[selectedBodyIdx].trail.size() <= 1)
                 return "No orbit data yet, let the simulation run first";
             std::string dir = makeBodyExportDir();
             if (dir.empty()) return "Export failed: could not create directory";
             displayDir = dir;
             const auto& body = bodies[selectedBodyIdx];
-            if (CSVExport::exportOrbitData(dir + "orbit_data.csv", body.trail))
-                msg += "orbit_data.csv ";
-            if (CSVExport::exportConservationHistory(dir + "conservation.csv", body.conservation))
-                msg += "conservation.csv ";
-            if (CSVExport::exportPrecessionData(dir + "precession.csv", body.precession))
-                msg += "precession.csv ";
+            if (!CSVExport::exportOrbitData(dir + "orbit_data.csv", body.trail, metadata))
+                return "Export failed: orbit_data.csv";
+            msg += "orbit_data.csv ";
+            if (!CSVExport::exportConservationHistory(dir + "conservation.csv", body.conservation, metadata))
+                return "Export failed: conservation.csv";
+            msg += "conservation.csv ";
+            if (!CSVExport::exportPrecessionData(dir + "precession.csv", body.precession, metadata))
+                return "Export failed: precession.csv";
+            msg += "precession.csv ";
         }
         if (!lensingData.deflectionTable.empty()) {
             std::string base = makeExportDir();
-            if (!base.empty()) {
-                if (CSVExport::exportDeflectionTable(base + "deflection.csv", lensingData.deflectionTable))
-                    msg += "deflection.csv ";
-                if (displayDir.empty()) displayDir = base;
-            }
+            if (base.empty()) return "Export failed: could not create directory";
+            if (!CSVExport::exportDeflectionTable(base + "deflection.csv", lensingData.deflectionTable, metadata))
+                return "Export failed: deflection.csv";
+            msg += "deflection.csv ";
+            if (displayDir.empty()) displayDir = base;
         }
         if (msg.empty()) return "No data to export";
         return "Saved: " + msg + "| " + abbreviateHome(displayDir);
@@ -2271,6 +2364,7 @@ public:
         // downstream tools can recover units and physical context without
         // any out-of-band sidecar metadata.
         FITSExport::SimulationMetadata meta;
+        meta.provenance = exportProvenance();
         // pull the mass from the live metric instead of the preset table. custom
         // BHs have no preset (M_BH came out as 0 before) and a merger remnant
         // isn't the same mass as whatever preset it started from.
@@ -2285,29 +2379,32 @@ public:
                          : 0.0;
         meta.valid   = true;
 
-        if (!bodies.empty() && selectedBodyIdx < (int)bodies.size()) {
+        if (selectedBodyIdx >= 0 && selectedBodyIdx < (int)bodies.size()) {
             if (bodies[selectedBodyIdx].trail.size() <= 1)
                 return "No orbit data yet, let the simulation run first";
             std::string dir = makeBodyExportDir();
             if (dir.empty()) return "Export failed: could not create directory";
             displayDir = dir;
             const auto& body = bodies[selectedBodyIdx];
-            if (FITSExport::exportOrbitData(dir + "orbit_data.fits", body.trail, meta))
-                msg += "orbit_data.fits ";
-            if (FITSExport::exportConservationHistory(dir + "conservation.fits", body.conservation, meta))
-                msg += "conservation.fits ";
-            if (FITSExport::exportPrecessionData(dir + "precession.fits", body.precession, meta))
-                msg += "precession.fits ";
+            if (!FITSExport::exportOrbitData(dir + "orbit_data.fits", body.trail, meta))
+                return "Export failed: orbit_data.fits";
+            msg += "orbit_data.fits ";
+            if (!FITSExport::exportConservationHistory(dir + "conservation.fits", body.conservation, meta))
+                return "Export failed: conservation.fits";
+            msg += "conservation.fits ";
+            if (!FITSExport::exportPrecessionData(dir + "precession.fits", body.precession, meta))
+                return "Export failed: precession.fits";
+            msg += "precession.fits "; // TODO: Conslidate most of this failure detection logic into a few lines. Could save a headache later, will be at tail end of beta 3.
         }
         // Accretion history is global (not per-body), export it whenever we
         // have any sampled entries, regardless of which body is selected.
         if (!accretion.history.empty()) {
             std::string base = makeExportDir();
-            if (!base.empty()) {
-                if (FITSExport::exportAccretionHistory(base + "accretion.fits", accretion, meta))
-                    msg += "accretion.fits ";
-                if (displayDir.empty()) displayDir = base;
-            }
+            if (base.empty()) return "Export failed: could not create directory";
+            if (!FITSExport::exportAccretionHistory(base + "accretion.fits", accretion, meta))
+                return "Export failed: accretion.fits";
+            msg += "accretion.fits ";
+            if (displayDir.empty()) displayDir = base;
         }
         // Gas radial profile + SED snapshots, recomputed at export time from
         // current sim state so the FITS file always reflects the latest values.
@@ -2328,25 +2425,28 @@ public:
 
                 if (prof.valid || sedSnap.valid) {
                     std::string base = makeExportDir();
-                    if (!base.empty()) {
-                        if (prof.valid &&
-                            FITSExport::exportGasRadialProfile(base + "gas_profile.fits", prof, meta))
-                            msg += "gas_profile.fits ";
-                        if (sedSnap.valid &&
-                            FITSExport::exportSED(base + "sed.fits", sedSnap, meta))
-                            msg += "sed.fits ";
-                        if (displayDir.empty()) displayDir = base;
+                    if (base.empty()) return "Export failed: could not create directory";
+                    if (prof.valid) {
+                        if (!FITSExport::exportGasRadialProfile(base + "gas_profile.fits", prof, meta))
+                            return "Export failed: gas_profile.fits";
+                        msg += "gas_profile.fits ";
                     }
+                    if (sedSnap.valid) {
+                        if (!FITSExport::exportSED(base + "sed.fits", sedSnap, meta)) // SED file logic
+                            return "Export failed: sed.fits";
+                        msg += "sed.fits ";
+                    }
+                    if (displayDir.empty()) displayDir = base;
                 }
             }
         }
         if (!lensingData.deflectionTable.empty()) {
             std::string base = makeExportDir();
-            if (!base.empty()) {
-                if (FITSExport::exportDeflectionTable(base + "deflection.fits", lensingData.deflectionTable, meta))
-                    msg += "deflection.fits ";
-                if (displayDir.empty()) displayDir = base;
-            }
+            if (base.empty()) return "Export failed: could not create directory";
+            if (!FITSExport::exportDeflectionTable(base + "deflection.fits", lensingData.deflectionTable, meta))
+                return "Export failed: deflection.fits";
+            msg += "deflection.fits ";
+            if (displayDir.empty()) displayDir = base;
         }
         if (msg.empty()) return "No data to export";
         return "Saved: " + msg + "| " + abbreviateHome(displayDir);
@@ -2356,70 +2456,32 @@ public:
     std::string exportAllBinary() const {
         std::string msg;
         std::string displayDir;
+        const auto metadata = exportProvenance();
 
-        if (!bodies.empty() && selectedBodyIdx < (int)bodies.size()) {
+        if (selectedBodyIdx >= 0 && selectedBodyIdx < (int)bodies.size()) {
             if (bodies[selectedBodyIdx].trail.size() <= 1)
                 return "No orbit data yet, let the simulation run first";
             std::string dir = makeBodyExportDir();
             if (dir.empty()) return "Export failed: could not create directory";
             displayDir = dir;
             const auto& body = bodies[selectedBodyIdx];
-            // Orbit trail: count + (x,y) pairs as doubles
-            {
-                std::ofstream f(dir + "orbit_data.bin", std::ios::binary);
-                if (f) {
-                    uint64_t n = body.trail.size();
-                    f.write(reinterpret_cast<const char*>(&n), sizeof(n));
-                    for (const auto& [x, y] : body.trail) {
-                        f.write(reinterpret_cast<const char*>(&x), sizeof(x));
-                        f.write(reinterpret_cast<const char*>(&y), sizeof(y));
-                    }
-                    msg += "orbit_data.bin ";
-                }
-            }
-            // Conservation drift: count + (time, drift) pairs
-            {
-                std::ofstream f(dir + "conservation.bin", std::ios::binary);
-                if (f) {
-                    uint64_t n = body.conservation.driftHistory.size();
-                    f.write(reinterpret_cast<const char*>(&n), sizeof(n));
-                    for (const auto& [t, d] : body.conservation.driftHistory) {
-                        f.write(reinterpret_cast<const char*>(&t), sizeof(t));
-                        f.write(reinterpret_cast<const char*>(&d), sizeof(d));
-                    }
-                    msg += "conservation.bin ";
-                }
-            }
-            // Precession: count + precession_per_orbit doubles
-            {
-                std::ofstream f(dir + "precession.bin", std::ios::binary);
-                if (f) {
-                    uint64_t n = body.precession.precessionPerOrbit.size();
-                    f.write(reinterpret_cast<const char*>(&n), sizeof(n));
-                    for (double p : body.precession.precessionPerOrbit)
-                        f.write(reinterpret_cast<const char*>(&p), sizeof(p));
-                    msg += "precession.bin ";
-                }
-            }
+            if (!BinaryExport::exportOrbitData(dir + "orbit_data.bin", body.trail, metadata))
+                return "Export failed: orbit_data.bin or provenance sidecar";
+            msg += "orbit_data.bin ";
+            if (!BinaryExport::exportConservationHistory(dir + "conservation.bin", body.conservation, metadata))
+                return "Export failed: conservation.bin or provenance sidecar";
+            msg += "conservation.bin ";
+            if (!BinaryExport::exportPrecessionData(dir + "precession.bin", body.precession, metadata))
+                return "Export failed: precession.bin or provenance sidecar";
+            msg += "precession.bin ";
         }
         if (!lensingData.deflectionTable.empty()) {
             std::string base = makeExportDir();
-            if (!base.empty()) {
-                std::ofstream f(base + "deflection.bin", std::ios::binary);
-                if (f) {
-                    uint64_t n = lensingData.deflectionTable.size();
-                    f.write(reinterpret_cast<const char*>(&n), sizeof(n));
-                    for (const auto& d : lensingData.deflectionTable) {
-                        f.write(reinterpret_cast<const char*>(&d.impactParameter),  sizeof(double));
-                        f.write(reinterpret_cast<const char*>(&d.deflectionAngle),  sizeof(double));
-                        f.write(reinterpret_cast<const char*>(&d.deflectionDeg),    sizeof(double));
-                        uint8_t cap = d.captured ? 1 : 0;
-                        f.write(reinterpret_cast<const char*>(&cap), sizeof(cap));
-                    }
-                    msg += "deflection.bin ";
-                    if (displayDir.empty()) displayDir = base;
-                }
-            }
+            if (base.empty()) return "Export failed: could not create directory";
+            if (!BinaryExport::exportDeflectionTable(base + "deflection.bin", lensingData.deflectionTable, metadata))
+                return "Export failed: deflection.bin or provenance sidecar";
+            msg += "deflection.bin ";
+            if (displayDir.empty()) displayDir = base;
         }
         if (msg.empty()) return "No data to export";
         return "Saved: " + msg + "| " + abbreviateHome(displayDir);

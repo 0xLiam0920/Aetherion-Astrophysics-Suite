@@ -33,7 +33,7 @@ jobs:
       - name: Compile physics regression tests
         shell: bash
         run: |
-          c++ -std=c++20 -O2 -I. \
+          c++ -std=c++20 -O2 -I. -Iexternal/json \
             tests/physics_regression_tests.cpp \
             -o physics-regression-tests
 

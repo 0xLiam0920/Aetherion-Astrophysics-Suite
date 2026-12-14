@@ -1,0 +1,4 @@
+# Hello, if you're reading this, it means you stumbled upon a special folder.
+
+This is the construction grounds for the UAP (unified architecture plan), where the 2d and 3d segments of this suite will share one common core for 
+numerical methods, astronomy, calculus, and physics. This will make it easier to adapt/change logic as more discoveries are made in the real world.

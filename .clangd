@@ -1,0 +1,12 @@
+# MAIN-MENU isn't a CMake target yet, so compile_commands.json has nothing for it
+# and clangd can't find imgui/SFML. This gives those files the include paths by hand.
+# The paths are absolute and mac/homebrew specific, adjust if you move the repo.
+# TODO: just add a real CMake target for the menu and delete this
+If:
+  PathMatch: .*/src/MAIN-MENU/.*
+CompileFlags:
+  Add:
+    - -std=c++20
+    - -I/Users/liamn/aetherionsuite/external/imgui
+    - -I/Users/liamn/aetherionsuite/external/imgui-sfml
+    - -I/opt/homebrew/include

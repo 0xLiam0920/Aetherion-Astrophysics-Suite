@@ -39,6 +39,7 @@
 #include "bh3d_camera.hpp"
 #include "bh3d_input.hpp"
 #include "bh3d_simulationstates.hpp"
+#include "bh3d_image_export.hpp"
 #include "bh3d_presets.hpp"
 #include "bh3d_shaderinject.hpp"
 #include "orbital_body.hpp"
@@ -2049,8 +2050,7 @@ inline void renderScene(State& s, int w, int h, GLuint finalTarget = 0) {
         // Scientific mode: radiance values are already physical, so use a
         // neutral display transform with only a faint bloom on genuinely
         // over-bright pixels (cinematic's 0.55 threshold hazes the whole disk).
-        cfg::BloomConfig bc = cfg::cinematicBloom();
-        if (s.scientificMode) { bc.threshold = 1.5f; bc.intensity = 0.15f; bc.exposure = 1.0f; }
+        const auto bc = sceneBloomConfig(s.scientificMode);
         s.bloom.execute(s.quad, bc, true, s.totalTime, finalTarget, s.scientificMode);
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, finalTarget);
@@ -2240,9 +2240,22 @@ inline bool captureBeautyShot(State& s, int w, int h, int scale,
     }
 
     sf::Image img(sf::Vector2u{(unsigned)hiW, (unsigned)hiH}, pix.data());
-    const bool okSave = img.saveToFile(outPath);
+    auto metadata = imageProvenance(s.snap, scale, samples, s.cinematicMode, s.scientificMode);
+    const auto& overlay = s.physOverlay;
+    metadata.parameters["overlays"] = {
+        {"orbits", overlay.orbitsEnabled}, {"photons", overlay.photonsEnabled},
+        {"spacetime", overlay.spacetimeEnabled}, {"isco", overlay.iscoEnabled},
+        {"photon_sphere", overlay.photonSphereEnabled}, {"ergosphere", overlay.ergosphereEnabled},
+        {"shadow_contour", overlay.shadowContourEnabled}, {"bfield", overlay.bfieldEnabled},
+        {"orbit_samples", overlay.orbitSamples}, {"orbit_periods", overlay.orbitPeriods},
+        {"photon_count", overlay.photonCount}, {"photon_b_min_mul", overlay.photonBMinMul},
+        {"photon_b_max_mul", overlay.photonBMaxMul}, {"spacetime_rings", overlay.spacetimeRings},
+        {"spacetime_spokes", overlay.spacetimeSpokes}, {"spacetime_ring_segments", overlay.spacetimeRingSeg},
+        {"spacetime_outer_mul", overlay.spacetimeOuterMul}, {"ring_segments", overlay.ringSegments}
+    };
+    const bool okSave = saveBeautyShotImage(outPath, img, metadata);
     if (!okSave)
-        std::cerr << "[bh3d] beauty shot: failed to save " << outPath << "\n";
+        std::cerr << "[bh3d] beauty shot: failed to save image/provenance " << outPath << "\n";
 
     // Restore render state and put bloom back at window resolution.
     s.adaptiveMaxSteps = savedAdaptive;

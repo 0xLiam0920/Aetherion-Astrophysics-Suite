@@ -13,6 +13,12 @@
 
 /*---------------- main struct for photons ------------------*/
 struct Photon {
+    static constexpr double DEFAULT_DPHI = 0.0025; // commit 13-12-2026: Added for provenance (FITS) data, part of JOSS submission tidying
+    static constexpr double REFINED_DPHI = 0.001; // commit 13-12-2026: Added for provenance (FITS) data, part of JOSS submission tidying
+    static constexpr int PATH_MAX_STEPS = 200000;
+    static constexpr double MIN_PATH_CUTOFF_M = 200.0;
+    static constexpr auto PATH_TIME_BUDGET = std::chrono::milliseconds(50);
+
     double impactParameter = 0.0;
     bool captured = false;
     std::vector<Vec2> path;      // downsampled for display
@@ -77,14 +83,14 @@ struct Photon {
     double stokesU = 0.0;
     double polarizationAngle = 0.0;   // radians, [0, π)
 
-    void computePath(const Schwarzschild& bh, double rMax = 1e5, double dphi = 0.0025) { // logic here is a little scuffed, 
+    void computePath(const Schwarzschild& bh, double rMax = 1e5, double dphi = DEFAULT_DPHI) {
         path.clear(); // but basically we integrate the photon's path in small angular steps until it either escapes (r → ∞) or is captured (crosses the event horizon). 
         fullPath.clear();
         captured = false; // We track the path points for rendering, and we also keep track of the deflection angle and the angle at which the photon escapes to infinity for analysis. 
         // The integration uses the null geodesic equations in Schwarzschild spacetime, and we have to be careful to handle the asymptotic behavior correctly to get accurate deflection angles.
 
         // Scale the integration cutoff with M so the loop doesn't bail on step 0 at preset scales (M ~ 1e9 m makes the default 1e5 dwarfed by typical periapsis).
-        rMax = std::max(rMax, 200.0 * bh.M);
+        rMax = std::max(rMax, MIN_PATH_CUTOFF_M * bh.M);
 
         double b = std::abs(impactParameter);
         if (b <= bh.criticalImpact()) { captured = true; rMin_M = bh.horizon() / bh.M; return; }
@@ -113,10 +119,10 @@ struct Photon {
         double ext_du  = state.du_dphi;
 
         const double horizonU = 1.0 / (bh.horizon() * 1.001); // capture threshold
-        const int maxSteps = 200000; // Call it overenginering, call it paranoia, but I want to avoid infinite loops, thank you very much.
+        const int maxSteps = PATH_MAX_STEPS; // Done to avoid infinite loops. May be removed at a later date
         auto startTime = std::chrono::steady_clock::now();
         constexpr int BUDGET_CHECK_INTERVAL = 512;
-        constexpr auto TIME_BUDGET = std::chrono::milliseconds(50);
+        constexpr auto TIME_BUDGET = PATH_TIME_BUDGET;
 
         // Shapiro / coord-time accumulators (one-sided; doubled below for the full trajectory).
         // dt/dφ along a null geodesic in Schwarzschild = r² / (|b| · f(r)).
