@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Compile physics regression tests
         shell: bash
@@ -58,7 +58,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
@@ -87,13 +87,22 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install cmake ninja qt sfml glm glew nlohmann-json
+        env:
+          # PATCH DEC 14 12:44pm: Skips the slow parts of the install from brew install that CI doesnt need
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        # cmake is preinstalled on the runner. qtbase + qtcharts covers every
+        # Qt module the project uses (Core/Gui/Widgets/Network/Charts); the
+        # full `qt` formula pulls in all of Qt (cuts down 80 deps to 35).
+        run: brew install ninja qtbase qtcharts sfml glm glew nlohmann-json
 
       - name: Configure
         run: |
           # CMake's SFML 3 lookup needs this when SFML lands in /usr/local on Linux
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="/usr/local;$(brew --prefix qt 2>/dev/null || true)"
+            -DCMAKE_PREFIX_PATH="/usr/local;$(brew --prefix 2>/dev/null || true)"
 
       - name: Build
         run: cmake --build build --parallel
