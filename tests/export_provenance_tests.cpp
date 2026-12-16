@@ -15,7 +15,7 @@ Status: drafted
 #include <limits>
 #include <regex>
 
-// note: A lot of this stuff and its structs is copied from either other files (formatting wise) or through flowcharts/planned templates)
+// note: A lot of this stuff and its structs is copied from either other files (formatting wise) or through flowcharts/planned templates), all mine of course.
 // excuse the lack of documentation for that
 namespace {
 

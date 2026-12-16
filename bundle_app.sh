@@ -100,7 +100,7 @@ copy_resources() {
     if [ -f "src/3D/disk_texture.png" ]; then
         cp "src/3D/disk_texture.png" "${dest}/disk_texture.png"
     fi
-
+# added to avoid exclusion of jsonified objects (the catalogue)
     local catalog_src="src/common/resources/catalog"
     if ! compgen -G "${catalog_src}/*.json" >/dev/null; then
         printf 'ERROR: Object catalog not found in %s/.\n' "${catalog_src}" >&2
