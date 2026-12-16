@@ -20,7 +20,7 @@ set -euo pipefail
 
 APP_NAME="Aetherion"
 BUILD_DIR="build"
-VERSION="0.1.6"
+VERSION="0.2.4"
 
 # ── Code-signing configuration ────────────────────────────────
 # Set APPLE_SIGNING_IDENTITY in your environment, or pass --sign-identity.
@@ -100,6 +100,14 @@ copy_resources() {
     if [ -f "src/3D/disk_texture.png" ]; then
         cp "src/3D/disk_texture.png" "${dest}/disk_texture.png"
     fi
+
+    local catalog_src="src/common/resources/catalog"
+    if ! compgen -G "${catalog_src}/*.json" >/dev/null; then
+        printf 'ERROR: Object catalog not found in %s/.\n' "${catalog_src}" >&2
+        return 1
+    fi
+    rm -rf "${dest}/catalog"
+    cp -R "${catalog_src}" "${dest}/catalog"
 
     # Icons (use first found, in priority order)
     if [ -f "AppIcon.icns" ]; then

@@ -18,7 +18,7 @@ set -euo pipefail
 
 APP_NAME="Aetherion"
 BUNDLE_ID="com.liamnayyar.aetherion"
-VERSION="0.2.3"
+VERSION="0.2.4"
 BUILD_DIR="build"
 
 # ── Code-signing configuration ────────────────────────────────
